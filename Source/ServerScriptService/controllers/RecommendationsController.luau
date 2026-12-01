@@ -412,17 +412,26 @@ end
 
 -- Sends `queries` to the engine in one request: its results in the same
 -- order (each { items, fallback }, items checked by itemOf), or nil and a
--- short detail.
+-- short detail. With config.debug, the exact request and response bodies
+-- and the engine's time alone are printed (for the engine's developer;
+-- the key is a header, never in them).
 local function askEngine(config: any, queries: { any }): ({ { items: { any }, fallback: boolean } }?, string?)
+	local requestBody = HttpService:JSONEncode({ queries = queries })
+	local sent = os.clock()
 	local ok, response = pcall(function()
 		local auth = HttpService:GetSecret(config.secretName):AddPrefix("Bearer ")
 		return HttpService:RequestAsync({
 			Url = config.baseUrl .. "/v1/recommend",
 			Method = "POST",
 			Headers = { ["Content-Type"] = "application/json", Authorization = auth },
-			Body = HttpService:JSONEncode({ queries = queries }),
+			Body = requestBody,
 		})
 	end)
+	if config.debug then
+		print(string.format("[RecommendationsController] engine request (%d queries) took %.2fs\nREQUEST %s\nRESPONSE %s",
+			#queries, os.clock() - sent, requestBody,
+			if ok then `{response.StatusCode} {response.Body}` else tostring(response)))
+	end
 	if not ok then
 		warn("[RecommendationsController] engine request failed:", response)
 		return nil, string.sub(tostring(response), 1, 120)
@@ -537,12 +546,14 @@ local function recommend(player: Player, raw: any): any
 		return { ok = false, error = "failed", detail = detail }
 	end
 	local result = results[1]
+	local answered = os.clock()
 	local lists, dropped = dropOwned(player, { result.items })
 	local items = lists[1]
 	if config.debug then
 		print(string.format(
-			"[RecommendationsController] engine: %d items (%d owned dropped) for %s (basis %d%s, worn %d, exclude %d) in %.2fs%s",
-			#items, dropped, player.Name, #basis, if fromRoblox then " from their Roblox avatar" else "", #worn, #exclude, os.clock() - started,
+			"[RecommendationsController] ring: %d items (%d owned dropped) for %s (basis %d%s, worn %d, exclude %d): engine %.2fs, ownership checks %.2fs, total %.2fs%s",
+			#items, dropped, player.Name, #basis, if fromRoblox then " from their Roblox avatar" else "", #worn, #exclude,
+			answered - started, os.clock() - answered, os.clock() - started,
 			if result.fallback then ", fallback" else ""
 		))
 	end
@@ -690,6 +701,7 @@ local function recommendRows(player: Player, raw: any): any
 	for slot in queried do
 		lists[slot] = results[slot].items
 	end
+	local answered = os.clock()
 	local kept, dropped = dropOwned(player, lists)
 	for slot, index in queried do
 		answers[index].items = kept[slot]
@@ -697,8 +709,8 @@ local function recommendRows(player: Player, raw: any): any
 	end
 	if config.debug then
 		print(string.format(
-			"[RecommendationsController] engine rows: %d queries (%s) for %s, %d owned dropped, in %.2fs",
-			#queries, tostring(raw.tab), player.Name, dropped, os.clock() - started
+			"[RecommendationsController] rows: %d queries (%s) for %s, %d owned dropped: engine %.2fs, ownership checks %.2fs, total %.2fs",
+			#queries, tostring(raw.tab), player.Name, dropped, answered - started, os.clock() - answered, os.clock() - started
 		))
 	end
 	return { ok = true, rows = answers }

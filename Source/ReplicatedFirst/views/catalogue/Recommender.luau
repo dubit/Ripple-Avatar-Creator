@@ -162,9 +162,11 @@ local function fromEngine(context: Context): ({ Recommendation }?, boolean, stri
 	end
 	-- An empty basis is fine: the server goes on their real Roblox avatar.
 
+	local started = os.clock()
 	local ok, answer = pcall(function()
 		return engineRemote:InvokeServer({ basis = basis, worn = worn, exclude = exclude, count = ENGINE_ASK })
 	end)
+	local answered = os.clock()
 	if not ok or type(answer) ~= "table" or not answer.ok then
 		local why = if not ok
 			then "couldn't reach the server"
@@ -177,7 +179,10 @@ local function fromEngine(context: Context): ({ Recommendation }?, boolean, stri
 		return nil, false, "Engine failed: " .. why, false
 	end
 
-	return recommendationsOf(answer.items), answer.fallback == true, nil, answer.fromRoblox == true
+	local list = recommendationsOf(answer.items)
+	print(string.format("[Recommender] ring asked: server %.2fs (engine + ownership checks), item details %.2fs for %d items",
+		answered - started, os.clock() - answered, #answer.items))
+	return list, answer.fallback == true, nil, answer.fromRoblox == true
 end
 
 -- The first `count` of the engine's list that fit (see the header).
@@ -293,12 +298,14 @@ local prefetchedRows: { [string]: Prefetched } = {}
 function Recommender.prefetch(worn: { Item }, tab: string)
 	local basis = refsFor(worn, {})
 	local signature = signatureOf(worn)
+	local started = os.clock()
 	local ok, answer = pcall(function()
 		return rowsRemote:InvokeServer({
 			tab = tab,
 			rows = { { basis = basis, worn = {}, ring = true }, { basis = basis, worn = {} } },
 		})
 	end)
+	print(string.format("[Recommender] join-time prefetch asked: server %.2fs (engine + ownership checks)", os.clock() - started))
 	if not ok or type(answer) ~= "table" or not answer.ok or type(answer.rows) ~= "table" then
 		warn("[Recommender] prefetch failed:", if ok and type(answer) == "table" then answer.detail or answer.error else answer)
 		return
@@ -370,9 +377,11 @@ function Recommender.rows(contexts: { RowContext }, tab: string, count: number):
 		local basis, worn = refsFor(context.basis, context.worn)
 		rows[index] = { basis = basis, worn = worn, others = context.others }
 	end
+	local started = os.clock()
 	local ok, answer = pcall(function()
 		return rowsRemote:InvokeServer({ tab = tab, rows = rows })
 	end)
+	local answered = os.clock()
 	if not ok or type(answer) ~= "table" or not answer.ok or type(answer.rows) ~= "table" then
 		local why = if not ok
 			then "couldn't reach the server"
@@ -395,6 +404,8 @@ function Recommender.rows(contexts: { RowContext }, tab: string, count: number):
 		local fitted = fitRing({ basis = context.basis, worn = {}, count = count }, recommendationsOf(row.items), false, inTab)
 		answers[index] = { list = fitted, fallback = row.fallback == true }
 	end
+	print(string.format("[Recommender] %d rows asked: server %.2fs (engine + ownership checks), item details %.2fs",
+		#contexts, answered - started, os.clock() - answered))
 	return answers
 end
 

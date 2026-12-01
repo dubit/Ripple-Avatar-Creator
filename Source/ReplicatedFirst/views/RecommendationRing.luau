@@ -581,7 +581,7 @@ local function growPad(pad: Pad, delay: number)
 	end)
 end
 
-local function fillPad(pad: Pad, item: Item, delay: number)
+local function fillPad(pad: Pad, item: Item, delay: number, onShown: (() -> ())?)
 	pad.item = item
 	ItemColour.classify(item) -- no yield; fills item.colour in the background
 	TweenService:Create(pad.ringImage, SHRINK, { ImageTransparency = RING_IDLE }):Play()
@@ -598,6 +598,9 @@ local function fillPad(pad: Pad, item: Item, delay: number)
 			pad.orb.endAt = os.clock()
 		end
 		pad.shown = true
+		if onShown then
+			onShown()
+		end
 		TweenService:Create(pad.ringImage, GROW, { Size = UDim2.fromScale(1, 1) }):Play()
 		local backing = pad.thumb.Parent :: Frame
 		if pad.back then
@@ -771,8 +774,20 @@ local function RecommendationRing(props: Props)
 			-- New items: the ones this entry already has (coming back to it),
 			-- else from the recommender (yields; abandoned if the ring went).
 			local depth = #trail
+			local askedAt: number? = nil -- when the recommender was asked (for the timing line)
 			local function fill(items: { Item }, reasons: { string }, revisit: boolean, fallback: boolean?)
 				ringsShown += 1
+				-- Timing, for the engine's developer: how long until every
+				-- item is on screen, and how much of that was building models.
+				local filledAt = os.clock()
+				local waiting = #items
+				local function onShown()
+					waiting -= 1
+					if waiting == 0 and askedAt then
+						print(string.format("[RecommendationRing] %d items on screen %.2fs after asking (recommender %.2fs, then models %.2fs)",
+							#items, os.clock() - askedAt, filledAt - askedAt, os.clock() - filledAt))
+					end
+				end
 				local back = entry.backItem
 				local params: { [string]: any } = {
 					trail_id = trailId,
@@ -792,7 +807,7 @@ local function RecommendationRing(props: Props)
 					if item then
 						pad.reason = reasons[index]
 						pad.slot = index
-						fillPad(pad, item, (index - 1) * 0.05)
+						fillPad(pad, item, (index - 1) * 0.05, onShown)
 					else
 						emptyPad(pad)
 					end
@@ -803,6 +818,7 @@ local function RecommendationRing(props: Props)
 				fill(entry.items, entry.reasons or {}, true, entry.fallback)
 			else
 				task.spawn(function()
+					askedAt = os.clock()
 					entry.basedOn = signature(latest.current.wornIds)
 					local worn = itemsFor(latest.current.wornIds)
 					local basis = worn
