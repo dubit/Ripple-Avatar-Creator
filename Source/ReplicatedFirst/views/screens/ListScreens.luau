@@ -4,13 +4,18 @@
 	ListScreens (design frames 5f Basket / 5g Wearing, placeholder data)
 
 	Basket: one row per item (Try on / Remove), a summary (items, already owned,
-	total) with Buy all, Try on everything, Add what I'm wearing (the unowned
+	off sale, total) with Buy all, Try on everything, Add what I'm wearing (the unowned
 	worn items not already in it) and Remove all (press twice). Wearing: what's on the avatar
 	(price or Owned, Basket toggle, Take off) with Buy all (the unowned ones),
 	Add unowned to basket, Save as new outfit / Save over existing outfit (a
 	picker over the rows), and Take everything off (press twice). Once the
 	look is a saved outfit it offers Go to <outfit> instead of saving. Rows
 	open the item page.
+
+	Off-sale items stay in the basket (they can still be worn) but say "Off
+	sale" instead of a price, have no Buy, and are left out of the total and
+	Buy all (user, 2026-12-01). Items that no longer exist at all are taken
+	out of the basket by the server (BasketController).
 
 	Buy / Get and Buy all open Roblox's purchase prompt; Save as outfit saves
 	the look to Outfits › Mine.
@@ -46,9 +51,10 @@ local ROW_BUTTON = 84 -- design px per row button
 -- Price + up to three buttons on the right of each row.
 local ROW_TRAILING = 60 + ROW_BUTTON * 3 + 8 * 3
 
--- Buy (or Get, when free) for an item that isn't owned; nil when it is.
+-- Buy (or Get, when free) for an item that isn't owned; nil when it is,
+-- or when it's off sale (its price tag says so).
 local function buyButton(item: any, order: number, hud: any)
-	if item.owned then
+	if item.owned or item.offSale then
 		return nil
 	end
 	return e(PillButton, {
@@ -288,6 +294,7 @@ local function BasketScreen(props: { nav: any, look: any })
 	local look = props.look
 	local rows: { [string]: any } = {}
 	local owned = 0
+	local offSale = 0 -- not owned and can't be bought now (stays in the basket)
 	-- Worn items that could go in: not owned, not already there.
 	local wornToAdd = {}
 	for _, id in look.worn do
@@ -300,6 +307,8 @@ local function BasketScreen(props: { nav: any, look: any })
 		local item = PlaceholderData.item(id)
 		if item.owned then
 			owned += 1
+		elseif item.offSale then
+			offSale += 1
 		end
 		local wearing = look.isWorn(id)
 		rows["Row" .. id] = e(Parts.ListRow, {
@@ -334,11 +343,12 @@ local function BasketScreen(props: { nav: any, look: any })
 		Summary = sidePanel(skin, "Summary", {
 			summaryLine(skin, "Items", tostring(#look.basket), 1),
 			summaryLine(skin, "Already owned", tostring(owned), 2),
-			summaryLine(skin, "Total", Tokens.robux(look.basketTotal), 3, true),
+			if offSale > 0 then summaryLine(skin, "Off sale", tostring(offSale), 3) else nil,
+			summaryLine(skin, "Total", Tokens.robux(look.basketTotal), 4, true),
 		}, {
 			wideButton("Buy all", "shopping_basket", 10, true, function()
 				hud.buy(look.basket, "basket")
-			end, nil, #look.basket == owned, hud.buying("basket")),
+			end, nil, #look.basket == owned + offSale, hud.buying("basket")),
 			wideButton("Try on everything", "checkroom", 11, false, function()
 				look.wearAll(look.basket)
 			end, false, #look.basket == 0),
@@ -409,7 +419,7 @@ local function WearingScreen(props: { nav: any, look: any })
 	local bodyShown = false
 	for index, id in ordered do
 		local item = PlaceholderData.item(id)
-		if not item.owned then
+		if not item.owned and not item.offSale then
 			unowned += 1
 			cost += item.price
 		end

@@ -434,7 +434,9 @@ local function Hud()
 				local unowned = {}
 				for _, id in itemIds do
 					local item = PlaceholderData.item(id)
-					if item and item.thumbnail ~= "" and not item.owned then
+					-- Off-sale items can't be bought: left out (they stay in
+					-- the basket, and can still be worn).
+					if item and item.thumbnail ~= "" and not item.owned and not item.offSale then
 						table.insert(unowned, id)
 					end
 				end

@@ -111,7 +111,7 @@ export type Look = {
 	deleteOutfit: (id: number) -> (),
 	wearOutfit: (id: number) -> (), -- exactly the outfit (replaces the look)
 	wearOutfitItems: (id: number, indices: { number }, withSkin: boolean?, withScale: boolean?) -> (), -- over the look
-	basketTotal: number, -- Robux for unowned basket items
+	basketTotal: number, -- Robux for unowned basket items that are on sale
 	published: { string }, -- codes published to Community (Mine), newest first
 	communityFavourites: { string }, -- Community codes starred, newest first
 	communityRecent: { string }, -- Community codes opened lately, newest first
@@ -367,7 +367,7 @@ local function usePlaceholderLook(): Look
 	local total = 0
 	for _, id in basket do
 		local item = PlaceholderData.item(id)
-		if item and not item.owned then
+		if item and not item.owned and not item.offSale then
 			total += item.price
 		end
 	end
