@@ -12,8 +12,16 @@
 	  accessories, hair, layered clothing     the item's own part(s)
 	  shoes (bundle)                          the two shoe parts
 	  heads (bundle)                          the head
-	  classic shirt / T-shirt / pants, bodies the whole (plain) body — they're
-	                                          textures / body parts, not objects
+	  bodies                                  the whole (plain) body
+	  classic shirt / T-shirt                 the body without head or legs
+	  classic pants                           the body without head or arms
+	                                          (classic clothing is a texture on
+	                                          the body, not an object; user
+	                                          2026-12-01)
+
+	Body models never collide once placed with ItemModel.place: a Humanoid
+	turns its torso's collisions back on when it enters the world, so they're
+	turned off again after.
 
 	Animations, emotes, backgrounds, gear and makeup (eyelashes, eyebrows,
 	face/lip/eye makeup need a dynamic head to show at all) have no 3D view.
@@ -21,6 +29,8 @@
 	  supports(item)   whether the item gets a 3D view
 	  build(item)      a Model to clone (yields; cached per item); nil if it
 	                   couldn't be built
+	  place(model, parent)  parent a built model's clone into the world, with
+	                   no collisions (use for anything in the 3D world)
 	  restPose(model)  put an avatar's parts where its joints say, at rest
 	                   (also used for the panel's avatar preview)
 ]]
@@ -61,7 +71,17 @@ local CLASSIC: { [string]: string } = {
 }
 
 -- What to keep from the built avatar.
-type Keep = "accessories" | "head" | "body"
+type Keep = "accessories" | "head" | "body" | "clothes"
+
+-- Body parts a classic clothing model leaves out (by asset type).
+local HEAD = { "Head" }
+local ARMS = { "LeftUpperArm", "LeftLowerArm", "LeftHand", "RightUpperArm", "RightLowerArm", "RightHand" }
+local LEGS = { "LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot" }
+local CLASSIC_DROP: { [string]: { { string } } } = {
+	Shirt = { HEAD, LEGS },
+	TShirt = { HEAD, LEGS },
+	Pants = { HEAD, ARMS },
+}
 
 local BUNDLES: { [string]: Keep } = {
 	Shoes = "accessories",
@@ -85,7 +105,7 @@ local function plan(item: any): (Keep?, ((HumanoidDescription) -> ())?)
 			d:SetAccessories({ { AssetId = item.targetId, AccessoryType = LAYERED[typeName], IsLayered = true, Order = 1 } }, true)
 		end
 	elseif CLASSIC[typeName] then
-		return "body", function(d)
+		return "clothes", function(d)
 			(d :: any)[CLASSIC[typeName]] = item.targetId
 		end
 	end
@@ -248,20 +268,57 @@ local function solveJoints(avatar: Model)
 	attachAccessories(avatar)
 end
 
+-- Parent a clone of a built model; its parts never collide, touch or get
+-- hit by raycasts. A Humanoid turns its torso's collisions back on as it
+-- enters the world (user 2026-12-01: players bumped into classic clothing),
+-- so they're turned off after parenting, and once more a frame later.
+function ItemModel.place(model: Model, parent: Instance)
+	local function noCollisions()
+		for _, part in model:GetDescendants() do
+			if part:IsA("BasePart") then
+				part.CanCollide = false
+				part.CanQuery = false
+				part.CanTouch = false
+			end
+		end
+	end
+	model.Parent = parent
+	noCollisions()
+	task.defer(noCollisions)
+end
+
 function ItemModel.restPose(avatar: Model)
 	solveJoints(avatar)
 end
 
-local function extract(avatar: Model, keep: Keep): Model?
-	if keep == "body" then
+local function extract(avatar: Model, keep: Keep, typeName: string): Model?
+	if keep == "body" or keep == "clothes" then
 		solveJoints(avatar)
+		if keep == "clothes" then
+			for _, names in CLASSIC_DROP[typeName] or {} do
+				for _, name in names do
+					local part = avatar:FindFirstChild(name) -- optional: not every rig has them all
+					if part then
+						part:Destroy()
+					end
+				end
+			end
+		end
 		for _, child in avatar:GetChildren() do
 			if child:IsA("Humanoid") then
 				child.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+				-- A display model: no state machine (it would re-enable
+				-- collisions), and no dying for want of a head.
+				child.EvaluateStateMachine = false
+				child.RequiresNeck = false
+				child.BreakJointsOnDeath = false
 			elseif child:IsA("Script") or child:IsA("LocalScript") then
 				child:Destroy()
 			elseif child:IsA("BasePart") then
 				child.Anchored = true
+				child.CanCollide = false
+				child.CanQuery = false
+				child.CanTouch = false
 			end
 		end
 		return avatar
@@ -291,7 +348,7 @@ function ItemModel.build(item: any): Model?
 	end
 	local ok, result = pcall(function()
 		local avatar = Players:CreateHumanoidModelFromDescription(descriptionFor(item, fill), Enum.HumanoidRigType.R15)
-		local model = extract(avatar, keep)
+		local model = extract(avatar, keep, item.typeName)
 		if model ~= avatar then
 			avatar:Destroy()
 		end

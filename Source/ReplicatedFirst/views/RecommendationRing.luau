@@ -414,7 +414,7 @@ local function showModel(pad: Pad, item: Item): boolean
 	model:ScaleTo(pad.fit * 0.05)
 	pad.bornAt = os.clock()
 	model:PivotTo(modelPivot(pad, pad.bornAt))
-	model.Parent = pad.part.Parent
+	ItemModel.place(model, pad.part.Parent :: Instance)
 	pad.model = model
 	return true
 end

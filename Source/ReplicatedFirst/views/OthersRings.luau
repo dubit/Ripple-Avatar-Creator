@@ -136,7 +136,7 @@ local function showItem(display: Display, item: Item, pad: RingPad)
 			model:ScaleTo(shown.fit * 0.05)
 			shown.bornAt = os.clock()
 			model:PivotTo(pivotOf(shown, shown.bornAt))
-			model.Parent = display.folder
+			ItemModel.place(model, display.folder)
 			shown.model = model
 		else
 			model:Destroy()
