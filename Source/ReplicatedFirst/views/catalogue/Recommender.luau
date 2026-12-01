@@ -9,11 +9,11 @@
 	why and the ring shows that, rather than filling itself some other way.
 
 	Ask for ENGINE_ASK items (more than a ring holds; the server drops ones
-	the player owns), look them up in one batch, then take the first ones
+	already known to be owned), look them up in one batch, then take the first ones
 	that fit, in the engine's order: not worn, not already shown on this
 	trail, not off sale, not a skipped type (RecommendationConfig.skipTypes:
-	classic clothing, gear, backgrounds, emotes; of those, only classic
-	clothing is sent as basis or worn: unsentTypes), and not crowding one body area (a type already in the ring, or
+	gear, backgrounds, emotes; never sent as basis or worn either:
+	unsentTypes), and not crowding one body area (a type already in the ring, or
 	the basis's own type, is saved for a second pass). Then Ripple items
 	(Tomorrow's Players, group RecommendationConfig.rippleGroupId) are
 	promoted: one left out of the ring replaces the ring's weakest
@@ -22,6 +22,16 @@
 	recommendation's reason is the engine's first reason (bought_with,
 	worn_with…); fallback = the engine padded its list with popular items,
 	having too few recommendations for the basis.
+
+	Ownership: only what is about to be shown is checked ("OwnedOf"): the
+	ring (or each row's first ROW_CHECK) is fitted, its unchecked items are
+	asked about in one call, owned ones are dropped and the gaps refitted
+	from further down the list, until nothing unchecked is left to show
+	(at most OWNED_ROUNDS calls). Answers are kept for the session.
+
+	Empty slots: each outfit-based ask carries emptyTypes, the asset type
+	ids for the slots in EMPTY_AREAS (RecommendationConfig.areas) that
+	nothing worn covers, so the engine can lean towards filling them.
 
 	  recommend(context)  (yields) up to context.count recommendations, each
 	                      { item, reason, score?, ripple?, promoted? }, and
@@ -76,15 +86,22 @@ export type Context = {
 
 local Recommender = {}
 
-local ENGINE_ASK = 50 -- how many to ask for; the ring takes the first that fit, and
--- Ripple items further down can be promoted into it
+local ENGINE_ASK = 20 -- how many to ask for; the ring takes the first that fit, and
+-- Ripple items further down can be promoted into it (20: the engine's developer, 2026-12-01)
+local ROW_CHECK = 16 -- a row's first items checked for ownership (the screen shows 12 after dropping worn / repeats)
+local OWNED_ROUNDS = 4
+-- Slots whose emptiness is sent (user, 2026-12-01): an outfit without one
+-- of these is missing something; without a jacket or a hat it isn't.
+local EMPTY_AREAS = { "Hair", "Top", "Legs", "Shoes" }
 local engineRemote = Bolt.RemoteFunction("Recommend")
 local rowsRemote = Bolt.RemoteFunction("RecommendRows")
+local ownedRemote = Bolt.RemoteFunction("OwnedOf")
 
 export type RowContext = {
 	basis: { Item }, -- what the row is about ({} with others = true)
 	worn: { Item }, -- sent as worn (context for the engine); not left out here
 	others: boolean?, -- about what everyone else here is wearing (the server knows)
+	outfit: { Item }?, -- the outfit whose empty slots are sent (outfit-based rows only)
 }
 
 export type RowAnswer = {
@@ -128,6 +145,100 @@ local function refsFor(basisItems: { Item }, wornItems: { Item }): ({ any }, { a
 	return basis, worn
 end
 
+-- Asset type ids for EMPTY_AREAS nothing in `outfit` covers.
+local areaTypes: { [string]: { names: { [string]: boolean }, ids: { number } } } = {}
+for _, area in RecommendationConfig.areas do
+	if table.find(EMPTY_AREAS, area.name) then
+		local entry = { names = {}, ids = {} }
+		for _, name in area.covers do
+			entry.names[name] = true
+			local ok, assetType = pcall(function()
+				return (Enum.AssetType :: any)[name]
+			end)
+			if ok and assetType then
+				table.insert(entry.ids, assetType.Value)
+			end
+		end
+		areaTypes[area.name] = entry
+	end
+end
+local function emptyTypesOf(outfit: { Item }): { number }
+	local ids = {}
+	for _, name in EMPTY_AREAS do
+		local entry = areaTypes[name]
+		if not entry then
+			continue
+		end
+		local covered = false
+		for _, item in outfit do
+			if entry.names[item.typeName] then
+				covered = true
+				break
+			end
+		end
+		if not covered then
+			for _, id in entry.ids do
+				if not table.find(ids, id) then
+					table.insert(ids, id)
+				end
+			end
+		end
+	end
+	return ids
+end
+
+-- Ownership answers this session (catalogue id -> owned), from OwnedOf.
+local ownedKnown: { [number]: boolean } = {}
+local function notOwned(item: Item): boolean
+	return ownedKnown[item.id] ~= true
+end
+
+-- (yields) Ask the server about the items in `items` not yet known; records
+-- the answers. False if the server couldn't answer (shown as is, unchecked).
+local function checkOwned(items: { Item }): boolean
+	local refs, asked = {}, {}
+	for _, item in items do
+		if ownedKnown[item.id] == nil and not item.owned and #refs < 24 then
+			table.insert(refs, { kind = item.kind, id = item.targetId })
+			table.insert(asked, item)
+		end
+	end
+	if #refs == 0 then
+		return true
+	end
+	local started = os.clock()
+	local ok, answer = pcall(function()
+		return ownedRemote:InvokeServer(refs)
+	end)
+	if not ok or type(answer) ~= "table" or not answer.ok or type(answer.owned) ~= "table" then
+		warn("[Recommender] ownership check failed:", if ok and type(answer) == "table" then answer.error else answer)
+		return false
+	end
+	local owned = 0
+	for index, item in asked do
+		ownedKnown[item.id] = answer.owned[index] == true
+		if ownedKnown[item.id] then
+			owned += 1
+		end
+	end
+	print(string.format("[Recommender] ownership: %d checked (%d owned) in %.2fs", #refs, owned, os.clock() - started))
+	return true
+end
+
+-- Items in `list` (recommendations) not yet known to be owned or not.
+local function unchecked(list: { Recommendation }, limit: number): { Item }
+	local items = {}
+	for index, entry in list do
+		if index > limit then
+			break
+		end
+		if ownedKnown[entry.item.id] == nil and not entry.item.owned then
+			table.insert(items, entry.item)
+		end
+	end
+	return items
+end
+
 -- The engine's items (from the server) as recommendations, in its order;
 -- ones that can't be looked up are left out.
 local function recommendationsOf(rawItems: { any }): { Recommendation }
@@ -164,7 +275,13 @@ local function fromEngine(context: Context): ({ Recommendation }?, boolean, stri
 
 	local started = os.clock()
 	local ok, answer = pcall(function()
-		return engineRemote:InvokeServer({ basis = basis, worn = worn, exclude = exclude, count = ENGINE_ASK })
+		return engineRemote:InvokeServer({
+			basis = basis,
+			worn = worn,
+			exclude = exclude,
+			count = ENGINE_ASK,
+			emptyTypes = emptyTypesOf(context.worn),
+		})
 	end)
 	local answered = os.clock()
 	if not ok or type(answer) ~= "table" or not answer.ok then
@@ -298,11 +415,15 @@ local prefetchedRows: { [string]: Prefetched } = {}
 function Recommender.prefetch(worn: { Item }, tab: string)
 	local basis = refsFor(worn, {})
 	local signature = signatureOf(worn)
+	local emptyTypes = emptyTypesOf(worn)
 	local started = os.clock()
 	local ok, answer = pcall(function()
 		return rowsRemote:InvokeServer({
 			tab = tab,
-			rows = { { basis = basis, worn = {}, ring = true }, { basis = basis, worn = {} } },
+			rows = {
+				{ basis = basis, worn = {}, ring = true, emptyTypes = emptyTypes },
+				{ basis = basis, worn = {}, emptyTypes = emptyTypes },
+			},
 		})
 	end)
 	print(string.format("[Recommender] join-time prefetch asked: server %.2fs (engine + ownership checks)", os.clock() - started))
@@ -320,9 +441,29 @@ function Recommender.prefetch(worn: { Item }, tab: string)
 		}
 	end
 	if type(row) == "table" and row.ok and type(row.items) == "table" then
+		local candidates = recommendationsOf(row.items)
+		-- Check what the row will show now, so prefetchedRow needn't wait.
+		local inTab: { Recommendation } = {}
+		for _, entry in candidates do
+			if entry.item.main == tab then
+				table.insert(inTab, entry)
+			end
+		end
+		for _ = 1, OWNED_ROUNDS do
+			local shown = {}
+			for _, entry in inTab do
+				if notOwned(entry.item) then
+					table.insert(shown, entry)
+				end
+			end
+			local todo = unchecked(shown, ROW_CHECK)
+			if #todo == 0 or not checkOwned(todo) then
+				break
+			end
+		end
 		prefetchedRows[tab] = {
 			signature = signature,
-			candidates = recommendationsOf(row.items),
+			candidates = candidates,
 			fallback = row.fallback == true,
 			fromRoblox = row.fromRoblox == true,
 		}
@@ -337,7 +478,7 @@ function Recommender.prefetchedRow(basis: { Item }, tab: string, count: number):
 		return nil
 	end
 	local function inTab(item: Item): boolean
-		return item.main == tab
+		return item.main == tab and notOwned(item)
 	end
 	return { list = fitRing({ basis = basis, worn = {}, count = count }, kept.candidates, false, inTab), fallback = kept.fallback }
 end
@@ -357,7 +498,15 @@ function Recommender.recommend(context: Context): ({ Recommendation }?, boolean,
 	if not candidates then
 		return nil, false, why
 	end
-	local list = fitRing(context, candidates)
+	-- Check the ring's items; refit past any owned ones.
+	local list = fitRing(context, candidates, nil, notOwned)
+	for _ = 1, OWNED_ROUNDS do
+		local todo = unchecked(list, #list)
+		if #todo == 0 or not checkOwned(todo) then
+			break
+		end
+		list = fitRing(context, candidates, nil, notOwned)
+	end
 	if #list == 0 then
 		return nil, fallback, `The engine found nothing new ({#candidates} suggested, all worn, owned or shown)`
 	end
@@ -375,7 +524,12 @@ function Recommender.rows(contexts: { RowContext }, tab: string, count: number):
 	local rows = {}
 	for index, context in contexts do
 		local basis, worn = refsFor(context.basis, context.worn)
-		rows[index] = { basis = basis, worn = worn, others = context.others }
+		rows[index] = {
+			basis = basis,
+			worn = worn,
+			others = context.others,
+			emptyTypes = if context.outfit then emptyTypesOf(context.outfit) else nil,
+		}
 	end
 	local started = os.clock()
 	local ok, answer = pcall(function()
@@ -391,7 +545,7 @@ function Recommender.rows(contexts: { RowContext }, tab: string, count: number):
 		return nil, "Engine failed: " .. why
 	end
 	local function inTab(item: Item): boolean
-		return item.main == tab
+		return item.main == tab and notOwned(item)
 	end
 	local answers: { RowAnswer } = {}
 	for index, context in contexts do
@@ -403,6 +557,33 @@ function Recommender.rows(contexts: { RowContext }, tab: string, count: number):
 		end
 		local fitted = fitRing({ basis = context.basis, worn = {}, count = count }, recommendationsOf(row.items), false, inTab)
 		answers[index] = { list = fitted, fallback = row.fallback == true }
+	end
+	-- Check each row's first ROW_CHECK (all rows in one call), dropping
+	-- owned ones, until what they'll show is checked.
+	for _ = 1, OWNED_ROUNDS do
+		local todo, seen = {}, {}
+		for _, answer in answers do
+			for _, item in if answer.list then unchecked(answer.list, ROW_CHECK) else {} do
+				if not seen[item.id] then
+					seen[item.id] = true
+					table.insert(todo, item)
+				end
+			end
+		end
+		if #todo == 0 or not checkOwned(todo) then
+			break
+		end
+		for _, answer in answers do
+			if answer.list then
+				local kept = {}
+				for _, entry in answer.list do
+					if notOwned(entry.item) then
+						table.insert(kept, entry)
+					end
+				end
+				answer.list = kept
+			end
+		end
 	end
 	print(string.format("[Recommender] %d rows asked: server %.2fs (engine + ownership checks), item details %.2fs",
 		#contexts, answered - started, os.clock() - answered))

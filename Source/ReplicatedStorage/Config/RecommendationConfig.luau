@@ -51,12 +51,11 @@ local config: RecommendationConfig = {
 		"gray", "gold", "golden", "silver", "teal", "cyan", "navy", "beige", "cream", "lavender", "lilac",
 	},
 	ignoreCreators = { "Roblox" },
-	-- Types never shown in a ring: classic clothing, gear, backgrounds,
-	-- emotes (user, 2026-11-24).
-	skipTypes = { "Shirt", "Pants", "TShirt", "Gear", "AvatarBackground", "EmoteAnimation" },
-	-- Types never sent to the engine (basis / worn). Classic clothing is
-	-- sent: it says something about the outfit, it just isn't recommended
-	-- (user, 2026-11-25).
+	-- Types never shown in a ring: gear, backgrounds, emotes (user,
+	-- 2026-11-24). Classic clothing came back 2026-12-01: not valuable, but
+	-- too many players (particularly boys) wear it.
+	skipTypes = { "Gear", "AvatarBackground", "EmoteAnimation" },
+	-- Types never sent to the engine (basis / worn).
 	unsentTypes = { "Gear", "AvatarBackground", "EmoteAnimation" },
 	-- Ripple (Tomorrow's Players) items: one further down the engine's list
 	-- takes the place of a non-Ripple item in the ring if its score is at

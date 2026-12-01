@@ -23,7 +23,10 @@
 	     items: { kind, id, assetTypeId?, groupId?, score?, reasons }
 	     fallback: the engine padded the list with popular items (it had
 	     too few recommendations for the basis)
-	     Items the player owns are dropped here (OwnershipService).
+	     emptyTypes (optional): asset type ids for the outfit's empty
+	     slots (hair, top, legs, shoes), passed on to the engine.
+	     Items already known to be owned this session are dropped here;
+	     nothing is looked up (see "OwnedOf").
 
 	   ok = false ("disabled", "busy", "failed", "bad request"), with a
 	   short detail for "failed": the ring shows it (there's no other
@@ -36,7 +39,15 @@
 	     MAX_ROWS lists in ONE engine request and one go of the budget, each
 	     limited to the tab's types (excludeTypes / excludeKinds from
 	     CatalogueConfig). others = true: the basis is what everyone else in
-	     the server is wearing (AvatarModel).
+	     the server is wearing (AvatarModel). A row may carry emptyTypes.
+
+	     "OwnedOf"({ { kind, id } }) -> { ok = true, owned = { bool per ref } }
+	     Whether the player owns these (at most MAX_OWNED_CHECK; a lookup
+	     Roblox can't answer is false). The client asks only about the
+	     items it is about to show, refitting until a ring or row is full
+	     of unowned items (agreed with the engine's developer, 2026-12-01:
+	     checking all of the engine's list took as long as the engine).
+	     Answers are remembered for the session (OwnershipModel).
 
 	2. Analytics. The client reports what each ring offered and what the
 	   player did with it, and this records it: the implicit feedback the
@@ -129,8 +140,17 @@ local ENGINE_BUDGET = 12
 local ENGINE_WINDOW = 10
 local MAX_REFS = { basis = 60, worn = 60, exclude = 400 }
 local MAX_COUNT_ASKED = 50
+-- How many the engine is asked for (the engine's developer, 2026-12-01):
+-- a ring's worth and a row's worth, with room for the ones the game leaves
+-- out (worn, owned, off sale, already shown).
+local RING_ASK = 20
+local ROW_ASK = 24
+local MAX_EMPTY_TYPES = 30
+local MAX_OWNED_CHECK = 24
+local OWNED_BUDGET = 20 -- OwnedOf calls per ENGINE_WINDOW seconds per player
 
 local engineRecent: { [Player]: { number } } = {}
+local ownedRecent: { [Player]: { number } } = {}
 
 -- Types never sent to the engine (the client's list) and body parts: what
 -- a real Roblox avatar's items are filtered by when they stand in for an
@@ -428,8 +448,9 @@ local function askEngine(config: any, queries: { any }): ({ { items: { any }, fa
 		})
 	end)
 	if config.debug then
-		print(string.format("[RecommendationsController] engine request (%d queries) took %.2fs\nREQUEST %s\nRESPONSE %s",
-			#queries, os.clock() - sent, requestBody,
+		local timing = if ok and response.Headers then (response.Headers["server-timing"] or response.Headers["Server-Timing"]) else nil
+		print(string.format("[RecommendationsController] engine request (%d queries) took %.2fs (engine says: %s)\nREQUEST %s\nRESPONSE %s",
+			#queries, os.clock() - sent, tostring(timing or "no Server-Timing"), requestBody,
 			if ok then `{response.StatusCode} {response.Body}` else tostring(response)))
 	end
 	if not ok then
@@ -466,26 +487,14 @@ local function askEngine(config: any, queries: { any }): ({ { items: { any }, fa
 	return results
 end
 
--- Not things the player owns (user, 2026-11-24): drops them from each
--- list, and says how many went. The lookups run in parallel (all the
--- lists' items at once) and are remembered for the session
--- (OwnershipModel), so the client's items show as owned elsewhere too.
-local function dropOwned(player: Player, lists: { { any } }): ({ { any } }, number)
+-- Not things the player owns (user, 2026-11-24): drops the items already
+-- known to be owned this session, and says how many went. Nothing is
+-- looked up here: the client asks about what it will show ("OwnedOf").
+local function dropKnownOwned(player: Player, lists: { { any } }): ({ { any } }, number)
 	local ownership = OwnershipModel.get(tostring(player.UserId))
 	if not ownership then
 		return lists, 0
 	end
-	local refs, seen = {}, {}
-	for _, items in lists do
-		for _, item in items do
-			local key = OwnershipService.keyOf(item.id, item.kind)
-			if not seen[key] then
-				seen[key] = true
-				table.insert(refs, { targetId = item.id, kind = item.kind })
-			end
-		end
-	end
-	OwnershipService.check(player, ownership, refs)
 	local dropped = 0
 	local out = {}
 	for index, items in lists do
@@ -500,6 +509,35 @@ local function dropOwned(player: Player, lists: { { any } }): ({ { any } }, numb
 		out[index] = kept
 	end
 	return out, dropped
+end
+
+-- Asset type ids from the client (the outfit's empty slots), or nil if
+-- malformed. Not checked against the slots: the engine only uses them as
+-- a hint.
+local function emptyTypesOf(raw: any): { number }?
+	if raw == nil then
+		return {}
+	end
+	if type(raw) ~= "table" or #raw > MAX_EMPTY_TYPES then
+		return nil
+	end
+	local list = {}
+	for _, value in raw do
+		if not isInt(value, 1, 1000) then
+			return nil
+		end
+		table.insert(list, value)
+	end
+	return list
+end
+
+-- A query for the engine, with emptyTypes only when there are some (the
+-- field is optional).
+local function query(fields: { [string]: any }, emptyTypes: { number }): { [string]: any }
+	if #emptyTypes > 0 then
+		fields.emptyTypes = emptyTypes
+	end
+	return fields
 end
 
 local function engineReady(): (any?, any?)
@@ -521,7 +559,8 @@ local function recommend(player: Player, raw: any): any
 	local basis = refsOf(raw.basis, MAX_REFS.basis)
 	local worn = refsOf(raw.worn, MAX_REFS.worn)
 	local exclude = refsOf(raw.exclude, MAX_REFS.exclude)
-	if not basis or not worn or not exclude then
+	local emptyTypes = emptyTypesOf(raw.emptyTypes)
+	if not basis or not worn or not exclude or not emptyTypes then
 		return { ok = false, error = "bad request" }
 	end
 	if not spend(engineRecent, player, ENGINE_BUDGET, ENGINE_WINDOW) then
@@ -536,25 +575,23 @@ local function recommend(player: Player, raw: any): any
 			return { ok = false, error = "empty", detail = "Nothing to go on: put something on" }
 		end
 	end
-	local count = if isInt(raw.count, 1, MAX_COUNT_ASKED) then raw.count else config.count or 20
+	local count = if isInt(raw.count, 1, MAX_COUNT_ASKED) then raw.count else RING_ASK
 
 	local started = os.clock()
 	local results, detail = askEngine(config, {
-		{ basis = basis, worn = worn, exclude = exclude, excludeTypes = excludeTypes, count = count },
+		query({ basis = basis, worn = worn, exclude = exclude, excludeTypes = excludeTypes, count = count }, emptyTypes),
 	})
 	if not results then
 		return { ok = false, error = "failed", detail = detail }
 	end
 	local result = results[1]
-	local answered = os.clock()
-	local lists, dropped = dropOwned(player, { result.items })
+	local lists, dropped = dropKnownOwned(player, { result.items })
 	local items = lists[1]
 	if config.debug then
 		print(string.format(
-			"[RecommendationsController] ring: %d items (%d owned dropped) for %s (basis %d%s, worn %d, exclude %d): engine %.2fs, ownership checks %.2fs, total %.2fs%s",
-			#items, dropped, player.Name, #basis, if fromRoblox then " from their Roblox avatar" else "", #worn, #exclude,
-			answered - started, os.clock() - answered, os.clock() - started,
-			if result.fallback then ", fallback" else ""
+			"[RecommendationsController] ring: %d items (%d known owned dropped) for %s (basis %d%s, worn %d, exclude %d, empty types %d) in %.2fs%s",
+			#items, dropped, player.Name, #basis, if fromRoblox then " from their Roblox avatar" else "", #worn, #exclude, #emptyTypes,
+			os.clock() - started, if result.fallback then ", fallback" else ""
 		))
 	end
 	return { ok = true, fallback = result.fallback, items = items, fromRoblox = fromRoblox }
@@ -653,10 +690,11 @@ local function recommendRows(player: Player, raw: any): any
 		end
 		local basis = refsOf(row.basis, MAX_REFS.basis)
 		local worn = refsOf(row.worn, MAX_REFS.worn)
-		if not basis or not worn then
+		local emptyTypes = emptyTypesOf(row.emptyTypes)
+		if not basis or not worn or not emptyTypes then
 			return { ok = false, error = "bad request" }
 		end
-		asks[index] = { basis = basis, worn = worn, others = row.others == true, ring = row.ring == true }
+		asks[index] = { basis = basis, worn = worn, emptyTypes = emptyTypes, others = row.others == true, ring = row.ring == true }
 	end
 	if not spend(engineRecent, player, ENGINE_BUDGET, ENGINE_WINDOW) then
 		return { ok = false, error = "busy" }
@@ -677,15 +715,15 @@ local function recommendRows(player: Player, raw: any): any
 			continue
 		end
 		answers[index] = { ok = true, fromRoblox = fromRoblox }
-		table.insert(queries, {
+		table.insert(queries, query({
 			basis = ask.basis,
 			worn = ask.worn,
 			-- ring = true: the ring's first ring instead (every type but
 			-- skipTypes), asked alongside when the player joins.
 			excludeTypes = if ask.ring then excludeTypes else limits.excludeTypes,
 			excludeKinds = if ask.ring then nil else limits.excludeKinds,
-			count = MAX_COUNT_ASKED,
-		})
+			count = if ask.ring then RING_ASK else ROW_ASK,
+		}, ask.emptyTypes))
 		table.insert(queried, index)
 	end
 	if #queries == 0 then
@@ -701,19 +739,52 @@ local function recommendRows(player: Player, raw: any): any
 	for slot in queried do
 		lists[slot] = results[slot].items
 	end
-	local answered = os.clock()
-	local kept, dropped = dropOwned(player, lists)
+	local kept, dropped = dropKnownOwned(player, lists)
 	for slot, index in queried do
 		answers[index].items = kept[slot]
 		answers[index].fallback = results[slot].fallback
 	end
 	if config.debug then
 		print(string.format(
-			"[RecommendationsController] rows: %d queries (%s) for %s, %d owned dropped: engine %.2fs, ownership checks %.2fs, total %.2fs",
-			#queries, tostring(raw.tab), player.Name, dropped, answered - started, os.clock() - answered, os.clock() - started
+			"[RecommendationsController] rows: %d queries (%s) for %s, %d known owned dropped, in %.2fs",
+			#queries, tostring(raw.tab), player.Name, dropped, os.clock() - started
 		))
 	end
 	return { ok = true, rows = answers }
+end
+
+-- "OwnedOf"({ { kind, id } }) -> { ok = true, owned = { boolean per ref } }
+-- (see the header). Unknown (Roblox couldn't say) counts as not owned.
+local function ownedOf(player: Player, raw: any): any
+	local refs = refsOf(raw, MAX_OWNED_CHECK)
+	if not refs then
+		return { ok = false, error = "bad request" }
+	end
+	if not spend(ownedRecent, player, OWNED_BUDGET, ENGINE_WINDOW) then
+		return { ok = false, error = "busy" }
+	end
+	local ownership = OwnershipModel.get(tostring(player.UserId))
+	if not ownership then
+		return { ok = false, error = "not ready" }
+	end
+	local started = os.clock()
+	local lookups = {}
+	for _, ref in refs do
+		table.insert(lookups, { targetId = ref.id, kind = ref.kind })
+	end
+	OwnershipService.check(player, ownership, lookups)
+	local owned = {}
+	local count = 0
+	for index, ref in refs do
+		owned[index] = ownership:owns(OwnershipService.keyOf(ref.id, ref.kind))
+		if owned[index] then
+			count += 1
+		end
+	end
+	if engine().debug then
+		print(string.format("[RecommendationsController] ownership: %d checked for %s (%d owned) in %.2fs", #refs, player.Name, count, os.clock() - started))
+	end
+	return { ok = true, owned = owned }
 end
 
 function RecommendationsController:executeAction(player: Player, action: Network.RecommendationsAction, raw: any)
@@ -733,6 +804,7 @@ function RecommendationsController.new(): RecommendationsController
 
 	Bolt.RemoteFunction("Recommend").OnServerInvoke = recommend
 	Bolt.RemoteFunction("RecommendRows").OnServerInvoke = recommendRows
+	Bolt.RemoteFunction("OwnedOf").OnServerInvoke = ownedOf
 
 	-- A ring closes when its player respawns or leaves: so does the shared one.
 	local function forgetRing(player: Player)
@@ -746,6 +818,7 @@ function RecommendationsController.new(): RecommendationsController
 	Players.PlayerRemoving:Connect(function(player: Player)
 		recent[player] = nil
 		engineRecent[player] = nil
+		ownedRecent[player] = nil
 		forgetRing(player)
 	end)
 
