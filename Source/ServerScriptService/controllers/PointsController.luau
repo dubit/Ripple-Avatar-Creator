@@ -12,6 +12,12 @@
 		               they're now in the Ripple group (PointsConfig.groupId,
 		               asked afresh), the "group" source pays, once ever.
 		               Also checked on every join.
+		NotificationsPrompted()   Roblox's notifications opt-in prompt
+		               closed (NotificationsPrompt): the "notifications"
+		               source pays, once ever. Roblox doesn't say whether
+		               they accepted, so being asked is what's rewarded
+		               (PLAN Q4); a client could send this without the
+		               prompt, which earns it the same once-only amount.
 
 	"PointsHistory"(page?) (Bolt remote function): the player's own ledger,
 	newest first: no page, the recent entries; 1..pages, older ones.
@@ -89,9 +95,24 @@ local function checkGroup(player: Player)
 	end
 end
 
+local function notificationsPrompted(player: Player)
+	local source = PointsConfig.sources.notifications
+	local amount = source and source.amount or 0
+	if amount <= 0 then
+		return
+	end
+	local ok, why = PointsService.credit(player.UserId, "notifications", amount, "notifications", nil)
+	if not ok then
+		warn(`[PointsController] notifications points for {player.Name}: {why}`)
+	end
+end
+
 local ACTIONS = {
 	[Network.Actions.Points.CheckGroup] = function(player: Player)
 		checkGroup(player)
+	end,
+	[Network.Actions.Points.NotificationsPrompted] = function(player: Player)
+		notificationsPrompted(player)
 	end,
 }
 

@@ -17,6 +17,7 @@ local PointsConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChi
 
 local monoliths = script.Parent.Parent
 local MonolithText = require(monoliths:WaitForChild("MonolithText"))
+local NotificationsPrompt = require(monoliths.Parent:WaitForChild("NotificationsPrompt"))
 
 local e = React.createElement
 
@@ -34,6 +35,12 @@ local ACTIONS: { [string]: { label: string, run: () -> () }? } = {
 				end)
 				Network.Intent.Points:FireServer(Network.Actions.Points.CheckGroup)
 			end)
+		end,
+	},
+	notifications = {
+		label = "Turn on notifications",
+		run = function()
+			task.spawn(NotificationsPrompt.ask)
 		end,
 	},
 }

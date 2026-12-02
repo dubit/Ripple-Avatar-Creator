@@ -32,6 +32,7 @@ local Tokens = require(views:WaitForChild("Tokens"))
 local Sounds = require(views:WaitForChild("Sounds"))
 local useSkin = require(views:WaitForChild("hooks"):WaitForChild("useSkin"))
 local PillButton = require(views:WaitForChild("components"):WaitForChild("PillButton"))
+local NotificationsPrompt = require(views:WaitForChild("NotificationsPrompt"))
 
 local e = React.createElement
 
@@ -233,6 +234,8 @@ local function BidWindow(props: any)
 			if ok and type(answer) == "table" and answer.ok then
 				Sounds.play("confirm")
 				setMessage(`Bid placed: {Tokens.grouped(math.floor(amount))}. Your points are held while it's winning.`)
+				-- So we can tell them if they're outbid or win after leaving.
+				task.delay(1.5, NotificationsPrompt.ask)
 			else
 				Sounds.play("error")
 				local why = if ok and type(answer) == "table" then answer.error else "unavailable"

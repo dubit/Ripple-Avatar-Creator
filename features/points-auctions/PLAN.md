@@ -75,10 +75,10 @@ monoliths, notifications in scope.
         share code's owner, else Roblox's `ReferredByPlayerId`; not
         yourself; account 28+ days. Checked with `TestLaunchData`: paid
         once, a repeat ignored, self ignored.
-  - [ ] 2.4 Notifications (with Task 7).
+  - [DONE] 2.4 Notifications (with Task 7.2).
 
 ### Task 3: Monoliths
-- **Status:** [TODO]
+- **Status:** [BUILT] (2026-12-02; waiting on the user's check)
 - **Why here:** The shared way everything shows up in the world.
 - **Depends on:** none
 - **Refs:** SPEC > The experience; `docs/VIEW_GUIDE.md` (tagged Workspace
@@ -91,12 +91,23 @@ monoliths, notifications in scope.
     claiming); moving away or Back closes it. Nothing on the HUD.
   - Placeholder monoliths in our world (the user moves them).
 - **Sub-tasks:**
-  - [ ] 3.1 Tag-to-view runner; per-player SurfaceGui; name/face header.
-  - [ ] 3.2 Prompt-opened windows (and Mall R&D's camera focus, if it helps).
-  - [ ] 3.3 Placeholders.
+  - [DONE] 3.1 `views/monoliths/Monoliths` (in Hud's tree): every Model
+        tagged `Monolith` with a `Kind` (and optional `Number`) gets a
+        SurfaceGui on its PrimaryPart's Front face, through a portal into
+        PlayerGui, headed with the player's face and "<Name>'s …"
+        (`MonolithFace`). Each kind is its own module in
+        `views/monoliths/kinds/`.
+  - [DONE] 3.2 A local ProximityPrompt per monolith; windows
+        (`MonolithWindow`) over the HUD, closed by the X, a tap outside,
+        Back, or walking out of the prompt's range. No camera focus yet.
+  - [DONE] 3.3 Placeholders in Studio's Workspace (`Workspace.Monoliths`):
+        ShareLink #1, Invites #2, Tasks #3, Points #4, Auction1, Auction2,
+        in a line north of spawn (z = -45). The user moves them; Studio
+        needs saving.
 
 ### Task 4: Share link, invites, tasks and points monoliths
-- **Status:** [TODO]
+- **Status:** [BUILT] (2026-12-02; seen in Studio: faces, the history
+  window; the invite and join-group prompts are Roblox's and need the user)
 - **Depends on:** 1, 2, 3
 - **Acceptance criteria:**
   - Share link: the player's link and QR code; its window shows the link to
@@ -160,7 +171,9 @@ monoliths, notifications in scope.
         with two players).
 
 ### Task 6: Auction monoliths
-- **Status:** [TODO]
+- **Status:** [BUILT] (2026-12-02; seen in Studio: a live lot, the bid
+  window, a bid placed from it (points held, standing shown), a won and
+  claimed lot. The item shows as its thumbnail, not a spinning model yet)
 - **Depends on:** 3, 5
 - **Acceptance criteria:**
   - Live: the item (spinning), its name, copies, top bid, lowest winning bid,
@@ -169,7 +182,8 @@ monoliths, notifications in scope.
   - Completed: the result; a winner's prompt claims their copy.
 
 ### Task 7: Notifications
-- **Status:** [TODO]
+- **Status:** [IN PROGRESS] (2026-12-02: the opt-in is built; sending waits
+  on the user's Creator Dashboard setup)
 - **Depends on:** 2, 5
 - **Refs:** SPEC > Notifications
 - **Acceptance criteria:**
@@ -180,7 +194,11 @@ monoliths, notifications in scope.
 - **Sub-tasks:**
   - [ ] 7.1 Templates in the Creator Dashboard (user), an Open Cloud API key
         as a secret (user).
-  - [ ] 7.2 The prompt, at onboarding and first bid.
+  - [DONE] 7.2 The prompt (`views/NotificationsPrompt`): 20 s after the
+        first ring opens (onboarding's end), from the Tasks monolith, and
+        after a bid. Its closing pays the "notifications" source once
+        (`PointsController` NotificationsPrompted; Q4). Not yet seen: the
+        prompt itself (Roblox's UI) and the points arriving.
   - [ ] 7.3 Sending, with the daily limit in mind.
 
 ### Task 8: Analytics and playtest
