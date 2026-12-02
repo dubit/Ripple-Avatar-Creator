@@ -42,6 +42,7 @@ local NetworkBuilder = require(script.Parent:WaitForChild("NetworkBuilder"))
 -- Network Configuration: Single source of truth for all controllers and state
 local NetworkConfig = {
 	Controllers = {
+		Auctions = {}, -- no actions: bids and claims are remote functions (AuctionsController)
 		Avatar = { "TryOn", "TakeOff", "TakeOffMany", "WearMany", "TakeOffAll", "Undo", "Reset", "WearRobloxOutfit", "WearUserLook", "SetSkin", "RefreshOwn", "SetScale", "MoveLayer" },
 		Basket = { "Add", "Remove", "AddMany", "RemoveMany", "Clear" },
 		Community = { "Favourite", "Report", "Open", "Moderate" },
@@ -129,6 +130,19 @@ local NetworkConfig = {
 			counts = {},
 			recent = {},
 			pages = 0,
+		},
+		-- Every lot on this server's list (shared, session only;
+		-- AuctionsModel): lots[id] = { id, assetId, name, copies, finishAt,
+		-- monolith, state, top, lowest, bids, minimum, winners? }.
+		Auctions = {
+			ownerId = "",
+			lots = {},
+		},
+		-- The player's own side of each lot (session only; BidsModel):
+		-- bids[lotId] = { amount, winning, won, claimed }.
+		Bids = {
+			ownerId = "",
+			bids = {},
 		},
 		SlashCommand = {
 			ownerId = "",

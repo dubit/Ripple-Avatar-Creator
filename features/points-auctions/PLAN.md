@@ -108,7 +108,7 @@ monoliths, notifications in scope.
     history, newest first, loading older pages as you scroll.
 
 ### Task 5: Auctions (server)
-- **Status:** [TODO]
+- **Status:** [BUILT] (2026-12-02; the claim prompt and two real servers need the user)
 - **Depends on:** 1
 - **Refs:** SPEC > Auctions; SPEC > Replication and storage
 - **Acceptance criteria:**
@@ -133,10 +133,31 @@ monoliths, notifications in scope.
     lot's item with no server prompt.
   - Survives a server shutting down mid-auction.
 - **Sub-tasks:**
-  - [ ] 5.1 `AuctionConfig`, `AuctionService` (lots and results in a
-        DataStore, live bids in MemoryStore, a topic for changes).
-  - [ ] 5.2 Bidding, ranking and holds. 5.3 Settlement. 5.4 Claiming.
-  - [ ] 5.5 Staff commands. 5.6 Check with two servers.
+  - [DONE] 5.1 `AuctionConfig` (live copy in Studio), `AuctionService`
+        (lots, results and claims in DataStore `Auctions`; bids in a
+        MemoryStore sorted map per lot; the live finish and the settle lock
+        in hash map `AuctionLive`; `Auctions` topic, batched per lot).
+        `AuctionsModel` (Server, everyone sees every lot), `BidsModel`
+        (UserSession, your side of each lot).
+  - [DONE] 5.2 Bidding (`AuctionsController`, remote function
+        `AuctionBid`). Checked with simulated bidders: a full lot asks for
+        more than the lowest winning bid; an equal later bid doesn't rank;
+        the pushed-out bid's hold is released; not enough points refused;
+        a raise must beat your own bid; a bid inside the last 2 minutes
+        moved the finish to 2 minutes after it.
+  - [DONE] 5.3 Settlement: checked on a 2-copy lot with 3 bidders, settled
+        by the game's own loop: the two winners paid their own bids, the
+        loser kept their points, no holds left.
+  - [DONE] 5.4 Claiming (`AuctionClaim`, after vodafone's UgcFlow).
+        Checked: too far from the monolith refused; someone who didn't win
+        refused; already owned (Chestnut Bun) marked claimed. Not yet seen:
+        the purchase prompt itself (needs an item you don't own, and you at
+        the keyboard), and a leak report.
+  - [DONE] 5.5 Staff commands: `/auctionsmodel create <assetId> <copies>
+        <+2h | 2026-12-05T18:00> <monolith>`, `cancel <id>`, `remove <id>`,
+        `list`.
+  - [ ] 5.6 Two real servers (needs a published test place, or Team Test
+        with two players).
 
 ### Task 6: Auction monoliths
 - **Status:** [TODO]
