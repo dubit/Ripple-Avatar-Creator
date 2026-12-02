@@ -14,12 +14,16 @@
 
 	Roblox's prompt says what happened; we only play a sound when it ends
 	(success / failure; a dismissed prompt stays quiet). One prompt at a time.
+	A confirmed save is told to the server (Outfits SavedToRoblox), which
+	passes the look on to the recommendation engine.
 ]]
 
 local AvatarEditorService = game:GetService("AvatarEditorService")
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Sounds = require(script.Parent:WaitForChild("Sounds"))
+local Network = require(ReplicatedStorage:WaitForChild("Network"))
 
 local AccountPrompts = {}
 
@@ -41,6 +45,7 @@ local function finish(result: Enum.AvatarPromptResult)
 	open = false
 	if result == Enum.AvatarPromptResult.Success then
 		Sounds.play("confirm")
+		Network.Intent.Outfits:FireServer(Network.Actions.Outfits.SavedToRoblox)
 	elseif result == Enum.AvatarPromptResult.Failed then
 		Sounds.play("error")
 	end

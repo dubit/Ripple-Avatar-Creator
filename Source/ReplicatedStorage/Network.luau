@@ -47,7 +47,7 @@ local NetworkConfig = {
 		Community = { "Favourite", "Report", "Open", "Moderate" },
 		Favourites = { "Toggle" },
 		Navigation = { "View" },
-		Outfits = { "Save", "Overwrite", "Rename", "Delete", "WearAll", "WearSelected", "Follow", "Share", "ShareCreation", "WearShared" },
+		Outfits = { "Save", "Overwrite", "Rename", "Delete", "WearAll", "WearSelected", "Follow", "Share", "ShareCreation", "WearShared", "SavedToRoblox" },
 		Purchase = { "Buy", "Finished", "Check" },
 		Recommendations = { "Track", "ShareRing" },
 		Stores = { "Create", "Rename", "AddItem", "RemoveItem", "AddOutfit", "RemoveOutfit", "SetRowItems", "AddRow", "EditRow", "SetRowSearch", "RenameRow", "RemoveRow", "MoveRow", "Publish", "Unpublish", "Delete", "Favourite", "Report", "Open", "Share", "Moderate" },
@@ -165,7 +165,7 @@ export type FavouritesAction = "Toggle"
 export type NavigationAction = "View"
 export type PurchaseAction = "Buy" | "Finished" | "Check"
 export type RecommendationsAction = "Track" | "ShareRing"
-export type OutfitsAction = "Save" | "Overwrite" | "Rename" | "Delete" | "WearAll" | "WearSelected" | "Follow" | "Share" | "ShareCreation" | "WearShared"
+export type OutfitsAction = "Save" | "Overwrite" | "Rename" | "Delete" | "WearAll" | "WearSelected" | "Follow" | "Share" | "ShareCreation" | "WearShared" | "SavedToRoblox"
 export type StoresAction = "Create" | "Rename" | "AddItem" | "RemoveItem" | "AddOutfit" | "RemoveOutfit" | "SetRowItems" | "AddRow" | "EditRow" | "SetRowSearch" | "RenameRow" | "RemoveRow" | "MoveRow" | "Publish" | "Unpublish" | "Delete" | "Favourite" | "Report" | "Open" | "Share" | "Moderate"
 export type WorldOptionsAction = "Set" | "Reset"
 

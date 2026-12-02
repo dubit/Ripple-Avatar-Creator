@@ -68,6 +68,7 @@ type Spec = {
 	basisIds: { number },
 	wornIds: { number },
 	others: boolean?,
+	outfitIds: { number }?, -- outfit-based rows: the outfit whose empty slots are sent
 	basedOn: string,
 }
 
@@ -113,15 +114,16 @@ end
 
 local function specsFor(worn: { number }, basket: { number }, favourites: { number }, others: { number }): { Spec }
 	local specs: { Spec } = {}
-	local function add(key: string, title: string, basisIds: { number }, wornIds: { number }, isOthers: boolean?)
+	local function add(key: string, title: string, basisIds: { number }, wornIds: { number }, isOthers: boolean?, outfitIds: { number }?)
 		local basedOn = table.concat(basisIds, ",") .. "|" .. table.concat(wornIds, ",") .. (if isOthers then "|others" else "")
-		table.insert(specs, { key = key, title = title, basisIds = basisIds, wornIds = wornIds, others = isOthers, basedOn = basedOn })
+		table.insert(specs, { key = key, title = title, basisIds = basisIds, wornIds = wornIds, others = isOthers, outfitIds = outfitIds, basedOn = basedOn })
 	end
-	add("outfit", "Goes with your outfit", worn, {})
+	-- Both outfit rows' basedOn already include the whole outfit.
+	add("outfit", "Goes with your outfit", worn, {}, nil, worn)
 	local last = worn[#worn]
 	local lastItem = last and CatalogueClient.item(last)
 	if lastItem then
-		add("tried", `Because you tried on {lastItem.name}`, { last }, worn)
+		add("tried", `Because you tried on {lastItem.name}`, { last }, worn, nil, worn)
 	end
 	if #basket > 0 then
 		add("basket", "Goes with your basket", basket, {})
@@ -239,7 +241,12 @@ local function useRecommendedRows(look: { worn: { number }, basket: { number } }
 			end
 			local contexts: { Recommender.RowContext } = {}
 			for index, spec in asking do
-				contexts[index] = { basis = itemsFor(spec.basisIds), worn = itemsFor(spec.wornIds), others = spec.others }
+				contexts[index] = {
+					basis = itemsFor(spec.basisIds),
+					worn = itemsFor(spec.wornIds),
+					others = spec.others,
+					outfit = if spec.outfitIds then itemsFor(spec.outfitIds) else nil,
+				}
 			end
 			local answers, why = Recommender.rows(contexts, TAB, ASK)
 			for index, spec in asking do

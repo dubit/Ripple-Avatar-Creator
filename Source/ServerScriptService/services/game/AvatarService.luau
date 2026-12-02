@@ -62,6 +62,7 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local Bolt = require(ReplicatedStorage.Bolt)
 
 local AvatarModel = require(ServerScriptService.models.user.AvatarModel)
+local ObserveService = require(script.Parent.ObserveService)
 local SkinColours = require(ReplicatedStorage:WaitForChild("Utils"):WaitForChild("SkinColours"))
 local BodyScale = require(ReplicatedStorage:WaitForChild("Utils"):WaitForChild("BodyScale"))
 
@@ -645,6 +646,16 @@ local function onPlayer(player: Player)
 	if own then
 		bases[player] = baseOf(own)
 		local ownItems = itemsOf(own)
+		-- For the recommendation engine: the items plus the body parts (Roblox
+		-- gives no bundle ids for an avatar; its body parts are the bundle's).
+		local observed = table.clone(ownItems)
+		for _, part in BODY_PART_ITEMS do
+			local id = (own :: any)[part]
+			if id and id ~= 0 then
+				table.insert(observed, { targetId = id, kind = "Asset" })
+			end
+		end
+		ObserveService.send(player, "joined", observed)
 		model:setOwn(table.clone(ownItems), AvatarService.skinOf(own), AvatarService.scaleOf(own))
 		if not model.seeded then
 			model:seed(ownItems)
