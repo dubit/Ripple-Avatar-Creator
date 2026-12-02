@@ -13,7 +13,7 @@
 	   see ConfigTypes/RecommendationEngineConfigTypes).
 
 	     "Recommend"({ basis, worn, exclude, count })
-	         -> { ok = true, fallback, items, fromRoblox } or { ok = false, error }
+	         -> { ok = true, fallback, items, fromRoblox, ownedDropped } or { ok = false, error }
 	     The engine leaves out RecommendationConfig.skipTypes (excludeTypes;
 	     they still count as basis and worn).
 	     An empty basis (wearing nothing the engine can use) means: go on
@@ -594,7 +594,7 @@ local function recommend(player: Player, raw: any): any
 			os.clock() - started, if result.fallback then ", fallback" else ""
 		))
 	end
-	return { ok = true, fallback = result.fallback, items = items, fromRoblox = fromRoblox }
+	return { ok = true, fallback = result.fallback, items = items, fromRoblox = fromRoblox, ownedDropped = dropped }
 end
 
 -- ===== Catalogue rows =====

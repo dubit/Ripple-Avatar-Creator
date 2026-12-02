@@ -29,6 +29,14 @@
 	from further down the list, until nothing unchecked is left to show
 	(at most OWNED_ROUNDS calls). Answers are kept for the session.
 
+	Drop counts (for the engine's developer, 2026-12-02): every ring prints
+	what happened to each item the engine sent: "[Recommender] ring drops:"
+	with how many were left out as deleted or moderated (no catalogue
+	details), worn or already shown, an excluded type, owned, off sale,
+	crowded (an area the ring or basis already has), replaced by a promoted
+	Ripple item, or spare (fine, but the ring was full), and whether the list
+	was a fallback one.
+
 	Empty slots: each outfit-based ask carries emptyTypes, the asset type
 	ids for the slots in EMPTY_AREAS (RecommendationConfig.areas) that
 	nothing worn covers, so the engine can lean towards filling them.
@@ -262,10 +270,14 @@ local function recommendationsOf(rawItems: { any }): { Recommendation }
 	return list
 end
 
+-- What the server passed on for a ring, for its drop counts: how many
+-- items, and how many it had already left out as owned (count + those = the engine's list).
+type Sent = { count: number, ownedDropped: number }
+
 -- The engine's list for this context, as items in its order, whether it
 -- fell back, and whether it went on the real Roblox avatar (nothing worn
--- to go on); or nil and why not.
-local function fromEngine(context: Context): ({ Recommendation }?, boolean, string?, boolean)
+-- to go on); or nil and why not. Then what was sent.
+local function fromEngine(context: Context): ({ Recommendation }?, boolean, string?, boolean, Sent)
 	local basis, worn = refsFor(context.basis, context.worn)
 	local exclude = {}
 	for id in context.exclude or {} do
@@ -290,16 +302,17 @@ local function fromEngine(context: Context): ({ Recommendation }?, boolean, stri
 			elseif type(answer) ~= "table" then "no answer"
 			else tostring(answer.detail or answer.error)
 		if ok and type(answer) == "table" and answer.error == "empty" then
-			return nil, false, why, false -- not a failure: nothing to go on at all
+			return nil, false, why, false, { count = 0, ownedDropped = 0 } -- not a failure: nothing to go on at all
 		end
 		warn("[Recommender] engine failed:", why, if not ok then answer else "")
-		return nil, false, "Engine failed: " .. why, false
+		return nil, false, "Engine failed: " .. why, false, { count = 0, ownedDropped = 0 }
 	end
 
 	local list = recommendationsOf(answer.items)
 	print(string.format("[Recommender] ring asked: server %.2fs (engine + ownership checks), item details %.2fs for %d items",
 		answered - started, os.clock() - answered, #answer.items))
-	return list, answer.fallback == true, nil, answer.fromRoblox == true
+	local sent = { count = #answer.items, ownedDropped = if type(answer.ownedDropped) == "number" then answer.ownedDropped else 0 }
+	return list, answer.fallback == true, nil, answer.fromRoblox == true, sent
 end
 
 -- The first `count` of the engine's list that fit (see the header).
@@ -392,6 +405,73 @@ local function fitRing(context: Context, candidates: { Recommendation }, spread:
 	return chosen
 end
 
+-- Why each item the engine sent isn't in the ring (see the header), printed
+-- as one line. `chosen` is fitRing's answer for these candidates.
+local function reportDrops(context: Context, candidates: { Recommendation }, chosen: { Recommendation }, sent: Sent, fallback: boolean)
+	local shown: { [number]: boolean } = {}
+	local crowded: { [string]: boolean } = {}
+	for _, entry in chosen do
+		shown[entry.item.id] = true
+		crowded[entry.item.typeName] = true
+	end
+	local excluded: { [number]: boolean } = {}
+	for id in context.exclude or {} do
+		excluded[id] = true
+	end
+	for _, item in context.worn do
+		excluded[item.id] = true
+	end
+	for _, item in context.basis do
+		excluded[item.id] = true
+		crowded[item.typeName] = true
+	end
+	local counts = { deleted = sent.count - #candidates, shownBefore = 0, skipType = 0, owned = sent.ownedDropped, offSale = 0, crowded = 0, replaced = 0, spare = 0 }
+	local full = #chosen >= context.count
+	for _, entry in candidates do
+		local item = entry.item
+		if shown[item.id] then
+			continue
+		elseif excluded[item.id] then
+			counts.shownBefore += 1
+		elseif skipTypes[item.typeName] then
+			counts.skipType += 1
+		elseif item.owned or ownedKnown[item.id] == true then
+			counts.owned += 1
+		elseif item.offSale then
+			counts.offSale += 1
+		elseif not full then
+			counts.spare += 1 -- shouldn't happen: a ring with room takes everything that fits
+		else
+			-- Fine, but left out: its area was taken, or the ring filled
+			-- before it (promoted Ripple items are counted below).
+			if crowded[item.typeName] then
+				counts.crowded += 1
+			else
+				counts.spare += 1
+			end
+		end
+	end
+	-- A promoted item replaces exactly one: count those, not guesses.
+	local promoted = 0
+	for _, entry in chosen do
+		if entry.promoted then
+			promoted += 1
+		end
+	end
+	if promoted > 0 then
+		local moved = math.min(promoted, counts.crowded + counts.spare)
+		counts.replaced = moved
+		local fromSpare = math.min(moved, counts.spare)
+		counts.spare -= fromSpare
+		counts.crowded -= moved - fromSpare
+	end
+	print(string.format(
+		"[Recommender] ring drops: engine sent %d%s, ring shows %d of %d | deleted or moderated %d, worn or already shown %d, excluded type %d, owned %d, off sale %d, crowded area %d, replaced by Ripple %d, spare %d",
+		sent.count + sent.ownedDropped, if fallback then " (fallback: true)" else " (fallback: false)", #chosen, context.count,
+		counts.deleted, counts.shownBefore, counts.skipType, counts.owned, counts.offSale, counts.crowded, counts.replaced, counts.spare
+	))
+end
+
 -- ===== Join-time prefetch =====
 -- Asked once when the player joins (Hud): the ring's first ring and the
 -- catalogue's "Goes with your outfit" row, for what they're wearing, in one
@@ -406,7 +486,7 @@ local function signatureOf(items: { Item }): string
 	return table.concat(ids, ",")
 end
 
-type Prefetched = { signature: string, candidates: { Recommendation }, fallback: boolean, fromRoblox: boolean }
+type Prefetched = { signature: string, candidates: { Recommendation }, fallback: boolean, fromRoblox: boolean, sent: Sent }
 local prefetchedRing: Prefetched? = nil
 local prefetchedRows: { [string]: Prefetched } = {}
 
@@ -438,6 +518,8 @@ function Recommender.prefetch(worn: { Item }, tab: string)
 			candidates = recommendationsOf(ring.items),
 			fallback = ring.fallback == true,
 			fromRoblox = ring.fromRoblox == true,
+			-- (the rows request drops owned ones for all rows together)
+			sent = { count = #ring.items, ownedDropped = 0 },
 		}
 	end
 	if type(row) == "table" and row.ok and type(row.items) == "table" then
@@ -466,6 +548,7 @@ function Recommender.prefetch(worn: { Item }, tab: string)
 			candidates = candidates,
 			fallback = row.fallback == true,
 			fromRoblox = row.fromRoblox == true,
+			sent = { count = #row.items, ownedDropped = 0 },
 		}
 	end
 end
@@ -486,14 +569,14 @@ end
 function Recommender.recommend(context: Context): ({ Recommendation }?, boolean, string?)
 	-- The first ring (the whole outfit, nothing shown yet) can use the
 	-- join-time prefetch if the outfit hasn't changed since.
-	local candidates, fallback, why, fromRoblox
+	local candidates, fallback, why, fromRoblox, sent
 	local ring = prefetchedRing
 	if ring and next(context.exclude or {}) == nil
 		and signatureOf(context.basis) == ring.signature and signatureOf(context.worn) == ring.signature then
-		candidates, fallback, fromRoblox = ring.candidates, ring.fallback, ring.fromRoblox
+		candidates, fallback, fromRoblox, sent = ring.candidates, ring.fallback, ring.fromRoblox, ring.sent
 		print("[Recommender] first ring from the join-time prefetch")
 	else
-		candidates, fallback, why, fromRoblox = fromEngine(context)
+		candidates, fallback, why, fromRoblox, sent = fromEngine(context)
 	end
 	if not candidates then
 		return nil, false, why
@@ -507,6 +590,7 @@ function Recommender.recommend(context: Context): ({ Recommendation }?, boolean,
 		end
 		list = fitRing(context, candidates, nil, notOwned)
 	end
+	reportDrops(context, candidates, list, sent, fallback)
 	if #list == 0 then
 		return nil, fallback, `The engine found nothing new ({#candidates} suggested, all worn, owned or shown)`
 	end

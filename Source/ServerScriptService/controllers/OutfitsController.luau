@@ -45,6 +45,8 @@
 		                           (a matching copy is listed on the check too)
 		WearShared({ code })       wear a shared outfit exactly (replaces the
 		                           look, with its skin colours and scale)
+		SavedToRoblox()            the player confirmed Roblox's save prompt
+		                           (AccountPrompts) for what they're wearing
 
 	"ResolveShareCode"(text) (Bolt remote function): a typed code -> { ok,
 	code, kind = "outfit", outfit = { name, by, ownerId, items, skin, scale } }
@@ -60,6 +62,9 @@
 	parents the HumanoidDescription into the player's PlayerGui (so only they
 	get it), returning its name; the client builds a rig from it. Previews are
 	cleaned up after PREVIEW_LIFETIME.
+
+	What players save, share and save to Roblox also goes to the
+	recommendation engine (ObserveService: saved, published, roblox).
 
 	Analytics: outfit_save, outfit_wear (with partial = true for a selection),
 	outfit_delete, outfit_share; community_publish when a code is listed;
@@ -80,6 +85,7 @@ local AvatarService = require(ServerScriptService.services.game.AvatarService)
 local RobloxAvatarLookupService = require(ServerScriptService.services.game.RobloxAvatarLookupService)
 local SharedContentService = require(ServerScriptService.services.game.SharedContentService)
 local CommunityService = require(ServerScriptService.services.game.CommunityService)
+local ObserveService = require(ServerScriptService.services.game.ObserveService)
 local Network = require(ReplicatedStorage.Network)
 local Bolt = require(ReplicatedStorage.Bolt)
 local SkinColours = require(ReplicatedStorage:WaitForChild("Utils"):WaitForChild("SkinColours"))
@@ -146,6 +152,7 @@ local function save(player: Player, model: any, _raw: any)
 	local outfit = model:add(defaultName(model), avatar.worn, avatar.skin, avatar.scale)
 	if outfit then
 		track(player, "outfit_save", { outfit_id = outfit.id, item_count = #outfit.items })
+		ObserveService.send(player, "saved", outfit.items)
 	end
 end
 
@@ -158,6 +165,7 @@ local function overwrite(player: Player, model: any, raw: any)
 	local outfit = model:overwrite(id, avatar.worn, avatar.skin, avatar.scale)
 	if outfit then
 		track(player, "outfit_save", { outfit_id = outfit.id, item_count = #outfit.items, replaced = true })
+		ObserveService.send(player, "saved", outfit.items)
 	end
 end
 
@@ -167,8 +175,10 @@ local function shared(player: Player, outfit: any): { [string]: any }
 end
 
 -- A code is its outfit on Community: sharing lists the copy (once; one
--- shared before Community, or hidden, is left as it is).
-local function listShared(player: Player, model: any, code: string, source: string)
+-- shared before Community, or hidden, is left as it is). Either way the
+-- outfit (`items`) goes to the recommendation engine as published.
+local function listShared(player: Player, model: any, code: string, source: string, items: { any })
+	ObserveService.send(player, "published", items)
 	if table.find(model.published or {}, code) then
 		return
 	end
@@ -186,7 +196,7 @@ local function share(player: Player, model: any, raw: any)
 	end
 	if outfit.code then
 		if SharedContentService.normalise(outfit.code) then
-			listShared(player, model, outfit.code, "saved") -- it has one already
+			listShared(player, model, outfit.code, "saved", outfit.items) -- it has one already
 			return
 		end
 		-- An old-format code ("OUT-…"): replace it with a short one.
@@ -196,7 +206,7 @@ local function share(player: Player, model: any, raw: any)
 	if code and model:find(id) then
 		model:setCode(id, code)
 		track(player, "outfit_share", { outfit_id = id, item_count = #outfit.items })
-		listShared(player, model, code, "saved")
+		listShared(player, model, code, "saved", outfit.items)
 	end
 end
 
@@ -220,7 +230,7 @@ local function shareCreation(player: Player, model: any, raw: any)
 	local existing = (model.creationCodes or {})[key]
 	if existing and SharedContentService.normalise(existing) then
 		if SharedContentService.sameOutfit(SharedContentService.lookup(existing), record.name, record.items, record.skin, record.scale) then
-			listShared(player, model, existing, "roblox")
+			listShared(player, model, existing, "roblox", items)
 			return -- the copy still matches (listed, if it wasn't)
 		end
 		model:setCreationCode(raw.outfitId, nil) -- edited on Roblox: detach the old copy
@@ -232,7 +242,7 @@ local function shareCreation(player: Player, model: any, raw: any)
 	if code then
 		model:setCreationCode(raw.outfitId, code)
 		track(player, "outfit_share", { item_count = #items, source = "roblox" })
-		listShared(player, model, code, "roblox")
+		listShared(player, model, code, "roblox", items)
 	end
 end
 
@@ -345,6 +355,15 @@ local function follow(player: Player, model: any, raw: any)
 	track(player, if on then "user_follow" else "user_unfollow", { followed_user_id = userId })
 end
 
+-- The player confirmed Roblox's Save to Roblox / Create avatar prompt for
+-- what they're wearing: tell the recommendation engine (nothing else).
+local function savedToRoblox(player: Player, _model: any, _raw: any)
+	local avatar = AvatarModel.get(tostring(player.UserId))
+	if avatar and #avatar.worn > 0 then
+		ObserveService.send(player, "roblox", avatar.worn)
+	end
+end
+
 local ACTIONS = {
 	[Network.Actions.Outfits.Save] = save,
 	[Network.Actions.Outfits.Overwrite] = overwrite,
@@ -356,6 +375,7 @@ local ACTIONS = {
 	[Network.Actions.Outfits.Share] = share,
 	[Network.Actions.Outfits.ShareCreation] = shareCreation,
 	[Network.Actions.Outfits.WearShared] = wearShared,
+	[Network.Actions.Outfits.SavedToRoblox] = savedToRoblox,
 }
 
 function OutfitsController:executeAction(player: Player, action: Network.OutfitsAction, raw: any)
