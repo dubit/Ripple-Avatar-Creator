@@ -49,8 +49,8 @@ monoliths, notifications in scope.
     the server with `IsInGroup`; also credited on join if already a member).
   - Turning on notifications credits once ever (see Task 7 for how we can tell).
   - A new player arriving through a player's link credits the referrer once
-    per referred player, ever; not yourself; not an account younger than Q3's
-    minimum; on the new player's first-ever join.
+    per referred player, ever; not yourself; not an account younger than 28 days;
+    on the new player's first-ever join.
   - Each is a source in `PointsConfig`; adding one is config plus one call.
 - **Sub-tasks:**
   - [ ] 2.1 Purchases. 2.2 Group. 2.3 Referrals (`launchData`
@@ -142,15 +142,11 @@ monoliths, notifications in scope.
 
 ## Open questions
 
-- **Q1 Name.** What are points called on the monoliths: "RAW points",
-  "Ripple points", just "points"? [points]
 - **Q2 More earners.** What else should earn? Roblox lets us detect: joining
   the group (the join prompt reports it), invites that bring a new player (the
   referral system; one-time rewards recommended), purchases. It gives us no way
   to detect a favourite or an upvote, so we can't reward those. Turning on
   notifications: see Q4.
-- **Q3 Referral alts.** Minimum account age for a referred player to count?
-  [7 days]
 - **Q4 Rewarding notifications.** Roblox tells us when the opt-in prompt
   closes, not whether they accepted, and won't show it again for 30 days.
   `CanPromptOptInAsync` turning false afterwards could mean "accepted" or
@@ -166,6 +162,11 @@ monoliths, notifications in scope.
   limiteds set up (price, quantity, when they go on sale)? If they go on sale
   only after the auction, with quantity = winners, the exposure is a short
   window. Worth checking with whoever minted the KFC ones.
-- **Q6 Lots in flight.** How many monoliths/lots at once? [2]
-- **Q7 Unclaimed copies.** How long can a winner take to claim? Forever, or
-  until the next lot on that monolith? [forever, from the monolith's history]
+
+Answered (user, 2026-12-02): points are called **RAW Points**; a referred
+player's account must be at least **28 days** old to count; winners can claim
+for as long as the lot's monolith is in the Workspace; the number of lots at
+once is open ("probably more than 2"): one topic and one MemoryStore map per
+lot scale fine to dozens, so the limit is room in the world, not the servers.
+Q5 (the claim gate): the user's reference games, `dubit/WorldGoldCouncil` and
+`dubit/vodafone-roblox`, being read.

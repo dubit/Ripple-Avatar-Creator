@@ -21,6 +21,7 @@ claiming) don't know about either.
 
 ## The economy (user, 2026-12-02)
 
+- Points are called **RAW Points**.
 - **1 point per Robux** the player spends buying UGC through our game. Simple
   for the player; everything else is balanced around it. (Our share of a sale
   is the seller's 30%; in principle points hand that back.)
@@ -81,7 +82,9 @@ Starting set (placeholders, after Mall R&D; the user will rework them):
   monolith shows its completed state, and each winner can **claim** their copy
   by interacting with it: the server checks they won and haven't claimed, then
   opens Roblox's purchase prompt for the limited.
+- Winners can claim for as long as the lot's monolith is in the Workspace.
 - Fewer bids than copies: the rest stay unclaimed (staff can rerun them).
+- Any number of lots at once, each on its own monolith.
 
 ## Notifications (user, 2026-12-02: important)
 
