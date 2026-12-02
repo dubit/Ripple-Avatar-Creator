@@ -7,7 +7,7 @@
 
 	  Thumb      tinted tile (the design's colour-washed card art) with the
 	             item's thumbnail on it when it has one
-	  PriceTag   "Owned" / "Free" / "₹65"
+	  PriceTag   "Owned" / "Off sale" / "Free" / "₹65"
 	  ItemCard   catalogue card: thumb with wearing / in-basket / favourite
 	             markers, name, price;
 	             with `menu`, a tap opens the design's card menu over the thumb
@@ -213,6 +213,9 @@ function Parts.PriceTag(props: PriceProps)
 	local label, colour, transparency
 	if item.owned then
 		label, colour, transparency = "Owned", Tokens.color.white, Tokens.alpha.textDim
+	elseif item.offSale then
+		-- Can still be worn, just not bought (its price would be meaningless).
+		label, colour, transparency = "Off sale", Tokens.color.white, Tokens.alpha.textDim
 	elseif item.price == 0 then
 		label, colour, transparency = "Free", FREE_GREEN, 0
 	else
@@ -276,7 +279,7 @@ local function CardMenuOverlay(props: { item: PlaceholderData.Item, wearing: boo
 	local hud = React.useContext(HudContext)
 	local item, menu = props.item, props.menu
 	local gap = skin.px(5)
-	local buyLabel = if item.owned then "Owned" elseif item.price == 0 then "Get" else "Buy"
+	local buyLabel = if item.owned then "Owned" elseif item.offSale then "Off sale" elseif item.price == 0 then "Get" else "Buy"
 	return e("Frame", {
 		Name = "Menu",
 		Size = UDim2.fromScale(1, 1),
@@ -353,7 +356,7 @@ local function CardMenuOverlay(props: { item: PlaceholderData.Item, wearing: boo
 					size = MENU_BUTTON,
 					label = buyLabel,
 					textStyle = MENU_TEXT,
-					disabled = item.owned,
+					disabled = item.owned or item.offSale,
 					loading = hud.buying("item:" .. item.id),
 					glowRadius = 0,
 					zIndex = 3,

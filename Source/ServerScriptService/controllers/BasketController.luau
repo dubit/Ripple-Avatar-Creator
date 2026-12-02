@@ -21,8 +21,17 @@
 	AvatarController's WearMany, which already applies the slot rules.
 	Adds and removes are tracked as basket_add / basket_remove analytics
 	events (item id and type, a "wants this" signal for phase 3).
+
+	Items that no longer exist (deleted or moderated: Roblox answers 404, so
+	they can't be worn any more) are taken out when the player joins
+	(user, 2026-12-01). Only a 404 counts: a lookup that fails any other way
+	(a throttle, an outage) leaves the item where it is. Off-sale items stay
+	(they can still be worn); the client shows them as off sale and leaves
+	them out of the total and Buy.
 ]]
 
+local AvatarEditorService = game:GetService("AvatarEditorService")
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 
@@ -138,6 +147,69 @@ local function clear(player: Player, model: any, _raw: any)
 	model:clear()
 end
 
+-- The basket items Roblox says no longer exist. One batch lookup per kind;
+-- an item missing from the batch is asked about on its own, and only a 404
+-- counts as gone.
+local function goneItems(items: { BasketModel.BasketItem }): { BasketModel.BasketItem }
+	local byKind: { [string]: { BasketModel.BasketItem } } = { Asset = {}, Bundle = {} }
+	for _, item in items do
+		table.insert(byKind[item.kind], item)
+	end
+	local gone = {}
+	for kind, list in byKind do
+		if #list == 0 then
+			continue
+		end
+		local itemType = if kind == "Bundle" then Enum.AvatarItemType.Bundle else Enum.AvatarItemType.Asset
+		local ids = {}
+		for _, item in list do
+			table.insert(ids, item.targetId)
+		end
+		local ok, found = pcall(function()
+			return AvatarEditorService:GetBatchItemDetails(ids, itemType)
+		end)
+		if not ok or type(found) ~= "table" then
+			warn(`[BasketController] Couldn't check the basket's {kind}s: {found}`)
+			continue
+		end
+		local present: { [number]: boolean } = {}
+		for _, details in found :: { any } do
+			if type(details) == "table" and details.Id then
+				present[details.Id] = true
+			end
+		end
+		for _, item in list do
+			if present[item.targetId] then
+				continue
+			end
+			local okOne, err = pcall(function()
+				return AvatarEditorService:GetItemDetails(item.targetId, itemType)
+			end)
+			if not okOne and string.find(tostring(err), "status code: 404", 1, true) then
+				table.insert(gone, item)
+			end
+		end
+	end
+	return gone
+end
+
+-- On joining: take out what can't be worn any more.
+local function pruneGone(player: Player)
+	local model = BasketModel.get(tostring(player.UserId))
+	if not model or #model.items == 0 then
+		return
+	end
+	local gone = goneItems(table.clone(model.items))
+	if #gone > 0 then
+		local names = {}
+		for _, item in gone do
+			table.insert(names, `{item.name} ({item.kind} {item.targetId})`)
+		end
+		print(`[BasketController] Took {#gone} item(s) that no longer exist out of {player.Name}'s basket: {table.concat(names, ", ")}`)
+		model:take(gone) -- not basket_remove: the player didn't choose this
+	end
+end
+
 local ACTIONS = {
 	[Network.Actions.Basket.Add] = add,
 	[Network.Actions.Basket.Remove] = remove,
@@ -181,9 +253,15 @@ function BasketController.new(): BasketController
 		self:executeAction(player, action, raw)
 	end)
 
-	game:GetService("Players").PlayerRemoving:Connect(function(player: Player)
+	Players.PlayerRemoving:Connect(function(player: Player)
 		recent[player] = nil
 	end)
+	Players.PlayerAdded:Connect(function(player: Player)
+		pruneGone(player)
+	end)
+	for _, player in Players:GetPlayers() do
+		task.spawn(pruneGone, player)
+	end
 
 	return self :: BasketController
 end
