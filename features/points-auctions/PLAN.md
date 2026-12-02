@@ -101,8 +101,15 @@ monoliths, notifications in scope.
     every server sees a change within about a second (MessagingService).
   - At the finish exactly one server settles: winners' holds spent, results and
     who may claim saved to the DataStore.
-  - Claim: a winner who hasn't claimed gets Roblox's purchase prompt for the
-    limited; the claim is recorded when Roblox confirms ownership.
+  - Claim (as `dubit/vodafone-roblox`'s `UgcFlow`): the client only asks;
+    the server checks they won and haven't claimed, that they're at the
+    monolith, a fresh `PlayerOwnsAsset` (unknown refuses) and a fresh stock
+    check (`GetProductInfo`; unknown counts as sold out), records the claim and
+    waits for the save, then calls `MarketplaceService:PromptPurchase` itself.
+    One prompt open per player. Ownership confirmed by `PromptPurchaseFinished`,
+    a poll and a check on join; a dismissed prompt can be re-offered.
+  - Leaks are measured, not blocked: `item_possible_leak` when a player gains a
+    lot's item with no server prompt.
   - Survives a server shutting down mid-auction.
 - **Sub-tasks:**
   - [ ] 5.1 `AuctionConfig`, `AuctionService` (lots and results in a
@@ -154,19 +161,22 @@ monoliths, notifications in scope.
   guidance warns against gating anything on it. Options: reward anyone who
   gets the prompt (cheap, 25 points), or drop that reward. [reward on prompt
   close, once ever; revisit if Roblox adds a result]
-- **Q5 Claim gate.** The claim is Roblox's purchase prompt for the limited.
-  If the item is free and on sale in our experience, could someone who didn't
-  win get the prompt (an exploiter can open purchase prompts from their own
-  client)? Our server only opens it for winners, but I found nothing in
-  Roblox's docs that lets a game restrict who can buy it. How are the
-  limiteds set up (price, quantity, when they go on sale)? If they go on sale
-  only after the auction, with quantity = winners, the exposure is a short
-  window. Worth checking with whoever minted the KFC ones.
+- **Q5 Claim gate (settled 2026-12-02, from our own games).** Items are minted
+  free, limited, 1 per user, sale location "Experience by Place ID" (our live
+  and test places), stock fixed at minting. The server prompts; nothing in code
+  can stop a client prompting a free limited itself (vodafone's SPEC cites May
+  2026 forum reports that it still works), so we copy vodafone: server-only
+  prompts, the checks above, and leak analytics. Residual risks: an exploiter
+  taking a copy meant for a winner (stock = winners would make that cost a
+  winner their copy: mint a few spare), and once stock sells out a server
+  prompt can offer a paid resale copy (the fresh stock check narrows it).
 
 Answered (user, 2026-12-02): points are called **RAW Points**; a referred
 player's account must be at least **28 days** old to count; winners can claim
 for as long as the lot's monolith is in the Workspace; the number of lots at
 once is open ("probably more than 2"): one topic and one MemoryStore map per
 lot scale fine to dozens, so the limit is room in the world, not the servers.
-Q5 (the claim gate): the user's reference games, `dubit/WorldGoldCouncil` and
-`dubit/vodafone-roblox`, being read.
+Reference games for claiming and group rewards: `dubit/vodafone-roblox`
+(`Server/modules/UgcFlow.luau`, `UgcRewardService.luau`, `UgcOwnership.luau`)
+and `dubit/WorldGoldCouncil` (`Rewards.server.lua`, `GroupMemberReward.server.lua`),
+cloned in `refs/vodafone` and `refs/wgc`.
