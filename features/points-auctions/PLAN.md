@@ -9,7 +9,7 @@ bid, finishing times, any bid amount, 2-minute anti-sniping, no HUD, names on
 monoliths, notifications in scope.
 
 ### Task 1: The points ledger
-- **Status:** [TODO]
+- **Status:** [BUILT] (2026-12-02; waiting on the user's check)
 - **Why here:** Everything else earns, holds or spends points. Built first, on
   its own, and tested from a Server `execute_luau` before anything shows it.
 - **Depends on:** none
@@ -29,12 +29,20 @@ monoliths, notifications in scope.
 - **Associated UI:** none yet.
 - **Replication:** server state; the player's own numbers replicated to them.
 - **Sub-tasks:**
-  - [ ] 1.1 `PointsConfig` (sources and amounts, page size, recent count).
-  - [ ] 1.2 `PointsService` (DataStore `Points`, `UpdateAsync` only).
-  - [ ] 1.3 `PointsModel` (UserSession) and the cross-server nudge.
-  - [ ] 1.4 Staff debit (slash command, rank 200+, reason required).
-  - [ ] 1.5 Check from Server `execute_luau`: credit twice with one id,
-        overdraw, hold/release/spend, a credit to an offline user, paging.
+  - [DONE] 1.1 `PointsConfig` (sources and amounts, page size, recent count);
+        live copy created in Studio.
+  - [DONE] 1.2 `PointsService` (DataStore `Points`, `Points_Studio` in
+        Studio, `UpdateAsync` only).
+  - [DONE] 1.3 `PointsModel` (UserSession) and the cross-server nudge
+        (batched: one message a second at most, up to 80 players each).
+  - [DONE] 1.4 Staff adjust: `/pointsmodel adjust <userId> <amount> <reason>`.
+  - [DONE] 1.5 Checked from Server `execute_luau` on test ids: a repeated
+        entry id is ignored; overdraw, over-hold and over-debit refused;
+        hold/raise/release/spend; spend twice ignored; 122 entries -> 72
+        recent + 1 page of 50 (oldest first in pages); staff adjust with
+        reasons. Not yet seen: the chat command typed by a staff member
+        (a scripted SendAsync doesn't trigger TextChatCommands), and a
+        player's PointsModel on screen (Task 4).
 
 ### Task 2: Earning
 - **Status:** [TODO]

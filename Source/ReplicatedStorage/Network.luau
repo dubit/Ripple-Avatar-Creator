@@ -114,6 +114,20 @@ local NetworkConfig = {
 			owned = {},
 			purchase = { id = 0, state = "idle", reason = "", bought = {} },
 		},
+		-- The player's RAW Points (session only; PointsModel, a copy of what
+		-- PointsService keeps): balance, held by bids, available, totals by
+		-- source, the newest ledger entries { id, at, source, amount,
+		-- balance, ref? } and how many older pages there are.
+		Points = {
+			ownerId = "",
+			ready = false,
+			balance = 0,
+			held = 0,
+			available = 0,
+			totals = {},
+			recent = {},
+			pages = 0,
+		},
 		SlashCommand = {
 			ownerId = "",
 			message = "",
