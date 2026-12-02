@@ -17,6 +17,7 @@
 	  holds     { [holdId] = points } held by live bids; available =
 	            balance - their sum
 	  totals    { [source] = net points } per PointsConfig source
+	  counts    { [source] = how many credits } (e.g. players referred)
 	  recent    the newest ledger entries, newest first (at most
 	            PointsConfig.recentEntries; older ones move to pages)
 	  pages     how many pages of older entries ("user_<userId>_<n>", n = 1
@@ -67,6 +68,7 @@ export type Record = {
 	balance: number,
 	holds: { [string]: number },
 	totals: { [string]: number },
+	counts: { [string]: number },
 	recent: { Entry },
 	pages: number,
 	applied: { [string]: boolean },
@@ -98,6 +100,7 @@ local function recordOf(raw: any): Record
 	record.balance = if type(record.balance) == "number" then record.balance else 0
 	record.holds = if type(record.holds) == "table" then record.holds else {}
 	record.totals = if type(record.totals) == "table" then record.totals else {}
+	record.counts = if type(record.counts) == "table" then record.counts else {}
 	record.recent = if type(record.recent) == "table" then record.recent else {}
 	record.pages = if type(record.pages) == "number" then record.pages else 0
 	record.applied = if type(record.applied) == "table" then record.applied else {}
@@ -119,6 +122,9 @@ end
 local function addEntry(record: Record, entryId: string, source: string, amount: number, ref: string?)
 	record.balance += amount
 	record.totals[source] = (record.totals[source] or 0) + amount
+	if amount > 0 then
+		record.counts[source] = (record.counts[source] or 0) + 1
+	end
 	record.applied[entryId] = true
 	table.insert(record.recent, 1, {
 		id = entryId,

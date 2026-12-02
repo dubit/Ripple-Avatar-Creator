@@ -45,7 +45,7 @@ monoliths, notifications in scope.
         player's PointsModel on screen (Task 4).
 
 ### Task 2: Earning
-- **Status:** [TODO]
+- **Status:** [BUILT] (2026-12-02; purchases and the join prompt need the user's check)
 - **Depends on:** 1
 - **Refs:** SPEC > The economy; `PurchaseController` (items Roblox confirms as
   bought)
@@ -61,8 +61,21 @@ monoliths, notifications in scope.
     on the new player's first-ever join.
   - Each is a source in `PointsConfig`; adding one is config plus one call.
 - **Sub-tasks:**
-  - [ ] 2.1 Purchases. 2.2 Group. 2.3 Referrals (`launchData`
-        `referral:<userId>`, Roblox's referral pattern). 2.4 Notifications.
+  - [DONE] 2.1 Purchases: `PurchaseController` looks up each item's price
+        when it opens the prompt (`AvatarService.pricesOf`, Roblox's price;
+        a limited's lowest resale), and credits the items Roblox confirms
+        ("purchase:<key>", once per item). Not yet seen end to end: it needs
+        a real (or Studio test) purchase through the prompt.
+  - [DONE] 2.2 Group: `PointsController` checks on join and on
+        `CheckGroup` (after the join prompt, Task 4) with `GetGroupsAsync`
+        (fresh); entry "group", once ever. Checked: 25 paid on join, once.
+  - [DONE] 2.3 Referrals: `ReferralService` on the first-ever join
+        (`AvatarService.onFirstJoin`, the join that seeds the look):
+        `launchData` `r:<userId>` (new; `LaunchData.referralLink`), else a
+        share code's owner, else Roblox's `ReferredByPlayerId`; not
+        yourself; account 28+ days. Checked with `TestLaunchData`: paid
+        once, a repeat ignored, self ignored.
+  - [ ] 2.4 Notifications (with Task 7).
 
 ### Task 3: Monoliths
 - **Status:** [TODO]

@@ -202,6 +202,38 @@ function AvatarService.resolve(targetId: number, kind: "Asset" | "Bundle"): Worn
 	return item
 end
 
+-- What these items cost now, in Robux ("Asset:123" / "Bundle:45" -> price),
+-- from Roblox, never cached (prices change). Items Roblox doesn't answer
+-- for are left out. A limited's price is its lowest resale price.
+function AvatarService.pricesOf(refs: { { targetId: number, kind: "Asset" | "Bundle" } }): { [string]: number }
+	local prices: { [string]: number } = {}
+	for _, kind in { "Asset", "Bundle" } do
+		local ids = {}
+		for _, ref in refs do
+			if ref.kind == kind then
+				table.insert(ids, ref.targetId)
+			end
+		end
+		if #ids == 0 then
+			continue
+		end
+		local ok, details = pcall(function()
+			return AvatarEditorService:GetBatchItemDetails(ids, if kind == "Bundle" then Enum.AvatarItemType.Bundle else Enum.AvatarItemType.Asset)
+		end)
+		if not ok then
+			warn(`[AvatarService] Couldn't look up prices: {details}`)
+			continue
+		end
+		for _, entry in details :: any do
+			local price = if type(entry.Price) == "number" then entry.Price else entry.LowestPrice
+			if type(price) == "number" then
+				prices[`{kind}:{entry.Id}`] = price
+			end
+		end
+	end
+	return prices
+end
+
 local function bundleOutfit(bundleId: number): HumanoidDescription?
 	local cached = bundleOutfits[bundleId]
 	if cached ~= nil then
@@ -637,6 +669,13 @@ function AvatarService.apply(player: Player)
 	end)
 end
 
+-- Called once per player, ever: on the join that first seeds their look
+-- (ReferralService pays the player who brought them).
+local firstJoinListeners: { (Player) -> () } = {}
+function AvatarService.onFirstJoin(listener: (Player) -> ())
+	table.insert(firstJoinListeners, listener)
+end
+
 local function onPlayer(player: Player)
 	local model = AvatarModel.get(tostring(player.UserId))
 	if not model then
@@ -659,6 +698,9 @@ local function onPlayer(player: Player)
 		model:setOwn(table.clone(ownItems), AvatarService.skinOf(own), AvatarService.scaleOf(own))
 		if not model.seeded then
 			model:seed(ownItems)
+			for _, listener in firstJoinListeners do
+				task.spawn(listener, player)
+			end
 		else
 			-- Anything worn that's on the player's own avatar is owned (also
 			-- fixes looks saved before items carried the flag).

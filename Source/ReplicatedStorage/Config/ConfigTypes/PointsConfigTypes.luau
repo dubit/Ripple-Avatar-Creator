@@ -17,6 +17,7 @@ export type Source = {
 export type PointsConfig = {
     name: string, -- what points are called on the monoliths ("RAW Points")
     sources: { [string]: Source }, -- by source id ("purchase", "group", "referral", …)
+    groupId: number, -- joining this group earns the "group" source (Ripple, 15288940)
     referralMinAccountAge: number, -- days: a referred account younger than this doesn't count
     recentEntries: number, -- ledger entries kept in the player's own key (newest)
     pageSize: number, -- older entries move to pages this big

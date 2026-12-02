@@ -13,6 +13,7 @@
 	  held       points held by live bids
 	  available  balance - held: what can be bid
 	  totals     { [source] = net points } per PointsConfig source
+	  counts     { [source] = how many credits } (players referred, …)
 	  recent     the newest ledger entries (RECENT of them), newest first:
 	             { id, at, source, amount, balance, ref? }
 	  pages      how many older pages of history there are
@@ -46,6 +47,7 @@ export type PointsModel = typeof(setmetatable({} :: {
 	held: number,
 	available: number,
 	totals: { [string]: number },
+	counts: { [string]: number },
 	recent: { Entry },
 	pages: number,
 }, PointsModel)) & AbstractModel.AbstractModel
@@ -58,6 +60,7 @@ function PointsModel.new(ownerId: string): PointsModel
 	self.held = 0
 	self.available = 0
 	self.totals = {}
+	self.counts = {}
 	self.recent = {}
 	self.pages = 0
 	return self :: PointsModel
@@ -93,6 +96,7 @@ function PointsModel:show(record: any): ()
 	self.held = held
 	self.available = record.balance - held
 	self.totals = table.clone(record.totals)
+	self.counts = table.clone(record.counts or {})
 	self.recent = recent
 	self.pages = record.pages
 	self:syncState()

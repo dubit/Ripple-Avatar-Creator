@@ -21,6 +21,7 @@ local config: PointsConfig = {
 		staff = { label = "Adjustments" }, -- moderation (any amount, with a reason)
 		auction = { label = "Auctions" }, -- winning bids spent
 	},
+	groupId = 15288940,
 	referralMinAccountAge = 28,
 	recentEntries = 100,
 	pageSize = 50,

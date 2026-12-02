@@ -35,6 +35,11 @@
 	purchase analytics say which store it was (not when its owner buys),
 	so store owners could be rewarded later.
 
+	RAW Points: each item Roblox confirms as bought earns
+	PointsConfig.sources.purchase.perRobux points per Robux of its price
+	when the prompt opened (Roblox's price, looked up by the server, never
+	the client's), once per item per player ("purchase:<key>").
+
 	Analytics: purchase_prompted, purchase_completed (item ids, Robux spent as
 	the client reported it, store_code), purchase_cancelled (with the reason).
 ]]
@@ -52,7 +57,10 @@ local AvatarService = require(ServerScriptService.services.game.AvatarService)
 local OwnershipService = require(ServerScriptService.services.game.OwnershipService)
 local SharedContentService = require(ServerScriptService.services.game.SharedContentService)
 local StoresService = require(ServerScriptService.services.game.StoresService)
+local PointsService = require(ServerScriptService.services.game.PointsService)
 local Network = require(ReplicatedStorage.Network)
+
+local PointsConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("PointsConfig"))
 
 local PurchaseController = {}
 PurchaseController.__index = PurchaseController
@@ -179,6 +187,10 @@ local function buy(player: Player, model: any, raw: any)
 		model:finishPurchase(id, "done", "You already own " .. (if #refs == 1 then "it" else "them"), {})
 		return
 	end
+	local prices = AvatarService.pricesOf(items)
+	for _, item in items do
+		item.price = prices[item.key]
+	end
 	model:startPurchase(id, items)
 	-- Bought through a store (a published one, not the buyer's own).
 	local store = SharedContentService.normalise(raw.store)
@@ -199,6 +211,24 @@ local function buy(player: Player, model: any, raw: any)
 		table.insert(keys, item.key)
 	end
 	track(player, "purchase_prompted", { item_ids = idList(keys), item_count = #keys, store_code = model._pending.store })
+end
+
+-- RAW Points for the items bought (see the header).
+local function creditPurchase(player: Player, items: { OwnershipModel.PendingItem }, bought: { string })
+	local perRobux = PointsConfig.sources.purchase and PointsConfig.sources.purchase.perRobux or 0
+	for _, item in items do
+		if not table.find(bought, item.key) then
+			continue
+		end
+		local points = math.floor((item.price or 0) * perRobux)
+		if points <= 0 then
+			continue -- free, or no price from Roblox
+		end
+		local ok, why = PointsService.credit(player.UserId, "purchase", points, "purchase:" .. item.key, item.key)
+		if not ok then
+			warn(`[PurchaseController] RAW Points for {item.key} not credited to {player.Name}: {why}`)
+		end
+	end
 end
 
 local function finished(player: Player, model: any, raw: any)
@@ -285,6 +315,7 @@ local function finished(player: Player, model: any, raw: any)
 	end
 
 	if #bought > 0 then
+		task.spawn(creditPurchase, player, pending.items, bought)
 		track(player, "purchase_completed", {
 			item_ids = idList(bought),
 			item_count = #bought,
