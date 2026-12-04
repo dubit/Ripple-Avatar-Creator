@@ -1,10 +1,10 @@
 --!strict
 
 --[[
-	ShareLink monolith (#1 in Mall R&D's sequence): the player's own
-	referral link and its QR code. Every new player it brings earns them
-	RAW Points (ReferralService). The prompt opens the link to copy, with
-	Roblox's invite prompt beside it.
+	ShareLink monolith: the player's own referral link and its QR code.
+	Every new player it brings earns them RAW Points (ReferralService). The
+	prompt opens a window with the QR code again (to scan off the screen),
+	the link to copy, and Roblox's invite prompt.
 ]]
 
 local Players = game:GetService("Players")
@@ -89,14 +89,20 @@ local function LinkWindow(props: any)
 	local link = LaunchData.referralLink(props.userId)
 	return e(React.Fragment, nil, {
 		Hint = e(WindowText, {
-			text = `Share it anywhere. New players it brings earn you {perInvite()} {PointsConfig.name} each.`,
+			text = `Scan it, or select the link below and copy it. New players it brings earn you {perInvite()} {PointsConfig.name} each.`,
 			style = Tokens.type.meta,
 			transparency = Tokens.alpha.textSoft,
 			height = 40,
 		}),
+		Qr = e(QrTile, {
+			text = link,
+			size = skin.px(150),
+			anchorPoint = Vector2.new(0.5, 0),
+			position = UDim2.new(0.5, 0, 0, skin.px(46)),
+		}),
 		Box = e("Frame", {
-			Position = UDim2.fromOffset(0, skin.px(56)),
-			Size = UDim2.new(1, 0, 0, skin.px(84)),
+			Position = UDim2.fromOffset(0, skin.px(204)),
+			Size = UDim2.new(1, 0, 0, skin.px(64)),
 			BackgroundColor3 = Tokens.color.inputWell,
 			BorderSizePixel = 0,
 		}, {
@@ -113,12 +119,6 @@ local function LinkWindow(props: any)
 				FontFace = Tokens.font(700),
 				TextColor3 = Tokens.color.white,
 			}),
-		}),
-		Copy = e(WindowText, {
-			text = "Select the link and copy it",
-			style = Tokens.type.hint,
-			transparency = Tokens.alpha.textQuiet,
-			position = UDim2.fromOffset(0, skin.px(150)),
 		}),
 		Invite = e(PillButton, {
 			variant = "pill",

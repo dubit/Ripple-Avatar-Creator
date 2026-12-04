@@ -13,7 +13,8 @@
 	    Invites, Tasks, Points, Auction)
 	  · optionally a `Number` attribute: its place in the sequence ("#1")
 	  · a PrimaryPart (the slab): its Front face gets the SurfaceGui, and the
-	    prompt goes on it
+	    prompt sits on that face at about chest height (PROMPT_HEIGHT above
+	    the slab's bottom), where a player standing at it is looking
 	An auction monolith shows the lot whose `monolith` is the model's Name.
 
 	Faces are SurfaceGuis in the player's PlayerGui (a portal from this
@@ -23,6 +24,9 @@
 	prompt going out of range).
 
 	A kind module returns:
+	  shared: boolean?             true: the monolith isn't the player's own
+	                               (an auction), so its face has no name or
+	                               face in the header
 	  face(props) -> element       the face's body (MonolithFace adds the
 	                               number, title and the player's name/face)
 	  title(props) -> string       "Sean's points"
@@ -56,6 +60,7 @@ local e = React.createElement
 local TAG = "Monolith"
 local PIXELS_PER_STUD = 50
 local PROMPT_DISTANCE = 12
+local PROMPT_HEIGHT = 3 -- studs above the slab's bottom: an avatar's chest
 
 local DEFAULT_POINTS = { ready = false, balance = 0, held = 0, available = 0, totals = {}, counts = {}, recent = {}, pages = 0 }
 local DEFAULT_AUCTIONS = { lots = {} }
@@ -122,6 +127,12 @@ local function Prompt(props: { slab: BasePart, text: string?, object: string, on
 	handlers.current = { trigger = props.onTrigger, hidden = props.onHidden }
 
 	React.useEffect(function()
+		-- On the front face, low down where the player is (not the slab's
+		-- middle, which is far over their head).
+		local spot = Instance.new("Attachment")
+		spot.Name = "MonolithPrompt"
+		spot.CFrame = CFrame.new(0, -props.slab.Size.Y / 2 + PROMPT_HEIGHT, -props.slab.Size.Z / 2)
+		spot.Parent = props.slab
 		local prompt = Instance.new("ProximityPrompt")
 		prompt.Name = "MonolithPrompt"
 		prompt.MaxActivationDistance = PROMPT_DISTANCE
@@ -134,12 +145,12 @@ local function Prompt(props: { slab: BasePart, text: string?, object: string, on
 		local hidden = prompt.PromptHidden:Connect(function()
 			handlers.current.hidden()
 		end)
-		prompt.Parent = props.slab
+		prompt.Parent = spot
 		promptRef.current = prompt
 		return function()
 			triggered:Disconnect()
 			hidden:Disconnect()
-			prompt:Destroy()
+			spot:Destroy()
 		end
 	end, { props.slab })
 
@@ -230,7 +241,7 @@ local function Monoliths()
 			Face = e(MonolithFace, {
 				number = monolith:GetAttribute("Number") :: number?,
 				title = kind.title(props),
-				userId = player.UserId,
+				userId = if kind.shared then nil else player.UserId,
 			}, {
 				Body = kind.face(props),
 			}),

@@ -9,8 +9,9 @@
 	Drawn on a SurfaceGui at 50 pixels per stud, so a 10 x 23 slab is
 	500 x 1150; sizes here are those pixels.
 
-	Props: number?, title, userId; children: the body (fills below the
-	header).
+	Props: number?, title, userId?; children: the body (fills below the
+	header). No userId (a shared monolith, like an auction): no face, and
+	the title takes the whole row.
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -24,7 +25,8 @@ local e = React.createElement
 local HEADER = 300
 local HEAD = 96
 
-local function MonolithFace(props: { number: number?, title: string, userId: number, children: any })
+local function MonolithFace(props: { number: number?, title: string, userId: number?, children: any })
+	local inset = if props.userId then HEAD + 20 else 0
 	return e("Frame", {
 		Size = UDim2.fromScale(1, 1),
 		BackgroundTransparency = 1,
@@ -38,7 +40,7 @@ local function MonolithFace(props: { number: number?, title: string, userId: num
 		Number = if props.number
 			then e(MonolithText, { text = `#{props.number}`, size = 72, weight = 900, height = 84 })
 			else nil,
-		Head = e("ImageLabel", {
+		Head = props.userId and e("ImageLabel", {
 			Position = UDim2.fromOffset(0, 104),
 			Size = UDim2.fromOffset(HEAD, HEAD),
 			BackgroundColor3 = Color3.fromRGB(235, 238, 244),
@@ -50,8 +52,8 @@ local function MonolithFace(props: { number: number?, title: string, userId: num
 			text = props.title,
 			size = 40,
 			weight = 900,
-			position = UDim2.fromOffset(HEAD + 20, 104),
-			width = UDim.new(1, -(HEAD + 20)),
+			position = UDim2.fromOffset(inset, 104),
+			width = UDim.new(1, -inset),
 			height = HEAD,
 			wrap = true,
 		}),

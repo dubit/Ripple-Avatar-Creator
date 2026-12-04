@@ -7,9 +7,19 @@
 	winning bids, the player's own bid and where it stands, and their
 	available RAW Points.
 
-	The prompt: Bid while it's live (a window with a suggested bid), Claim
-	once they've won (a window that asks the server, which opens Roblox's
-	purchase prompt for the limited).
+	It's shared, not the player's own: no name or face in the header (only
+	their standing on it is theirs).
+
+	Phases (phaseOf): live; closing (the last snipeWindow seconds, when a
+	bid extends it); finishing (past its finish, before a server has
+	settled it and sent the result: usually seconds); ended. A cancelled lot
+	isn't shown. In Studio a `Preview` attribute shows a made-up lot in a
+	given state instead (AuctionPreviews).
+
+	The prompt: Bid while it's live or closing (a window with a suggested
+	bid), Claim once they've won (a window that asks the server, which
+	opens Roblox's purchase prompt for the limited); none while finishing,
+	or once ended and not theirs to claim.
 
 	The suggested bid (a placeholder rule, to tune): the least that ranks,
 	plus a margin that grows as the finish nears (a quarter of the spread
@@ -19,15 +29,18 @@
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local React = require(ReplicatedStorage:WaitForChild("Packages"):WaitForChild("React"))
 local Bolt = require(ReplicatedStorage:WaitForChild("Bolt"))
 local PointsConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("PointsConfig"))
+local AuctionConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("AuctionConfig"))
 
 local monoliths = script.Parent.Parent
 local views = monoliths.Parent
 local MonolithText = require(monoliths:WaitForChild("MonolithText"))
 local WindowText = require(monoliths:WaitForChild("WindowText"))
+local AuctionPreviews = require(monoliths:WaitForChild("AuctionPreviews"))
 local Tokens = require(views:WaitForChild("Tokens"))
 local Sounds = require(views:WaitForChild("Sounds"))
 local useSkin = require(views:WaitForChild("hooks"):WaitForChild("useSkin"))
@@ -61,9 +74,10 @@ local REFUSALS: { [string]: string } = {
 }
 
 local Auction = {}
+Auction.shared = true
 
--- The lot on this monolith, if any.
-local function lotOf(props: any): any?
+-- The lot on this monolith, if any, from the server's lots.
+local function realLot(props: any): any?
 	local best = nil
 	for _, lot in props.auctions.lots do
 		if lot.monolith ~= props.monolith.Name or lot.state == "cancelled" then
@@ -77,6 +91,38 @@ local function lotOf(props: any): any?
 		end
 	end
 	return best
+end
+
+-- The lot on this monolith and this player's bid on it (a Studio preview's
+-- made-up ones if it has a Preview attribute).
+local function view(props: any): (any?, any?)
+	local preview = props.monolith:GetAttribute("Preview")
+	if type(preview) == "string" and RunService:IsStudio() then
+		local found, lot, mine = AuctionPreviews.get(preview, props.now)
+		if found then
+			return lot, mine
+		end
+		warn(`[Auction] {props.monolith:GetFullName()} has an unknown Preview "{preview}"`)
+	end
+	local lot = realLot(props)
+	return lot, if lot then props.bids[lot.id] else nil
+end
+
+type Phase = "live" | "closing" | "finishing" | "ended"
+
+local function phaseOf(lot: any, now: number): Phase
+	if lot.state ~= "live" then
+		return "ended"
+	end
+	local left = lot.finishAt - now
+	if left <= 0 then
+		return "finishing"
+	end
+	return if left <= AuctionConfig.snipeWindow then "closing" else "live"
+end
+
+local function bidding(phase: Phase): boolean
+	return phase == "live" or phase == "closing"
 end
 
 local function countdown(seconds: number): string
@@ -107,17 +153,19 @@ function Auction.suggest(lot: any, available: number, now: number): number
 end
 
 function Auction.title(props: any): string
-	local lot = lotOf(props)
+	local lot = view(props)
 	return if lot then lot.name else "Auction"
 end
 
-local function standing(props: any, lot: any): (string, Color3?)
-	local mine = props.bids[lot.id]
-	if lot.state == "ended" then
+local function standing(phase: Phase, mine: any?): (string, Color3?)
+	if phase == "ended" then
 		if mine and mine.won then
 			return if mine.claimed then "You won · claimed" else "You won! Claim it here", GREEN
 		end
 		return if mine and mine.amount > 0 then "Your bid didn't win" else "", nil
+	end
+	if phase == "finishing" then
+		return if mine and mine.amount > 0 then "Picking the winners…" else "", nil
 	end
 	if not mine or mine.amount == 0 then
 		return "No bid from you yet", nil
@@ -126,12 +174,13 @@ local function standing(props: any, lot: any): (string, Color3?)
 end
 
 function Auction.face(props: any): any
-	local lot = lotOf(props)
+	local lot, mine = view(props)
 	if not lot then
 		return e(MonolithText, { text = "No auction here right now", size = 34, weight = 800, position = UDim2.fromOffset(0, 300), align = "center", wrap = true, height = 100 })
 	end
-	local live = lot.state == "live"
-	local status, statusColor = standing(props, lot)
+	local phase = phaseOf(lot, props.now)
+	local live = phase ~= "ended"
+	local status, statusColor = standing(phase, mine)
 	local stats = if live
 		then {
 			{ "Top bid", if lot.bids > 0 then Tokens.grouped(lot.top) else "—" },
@@ -169,13 +218,25 @@ function Auction.face(props: any): any
 			align = "center",
 		}),
 		Clock = e(MonolithText, {
-			text = if live then countdown(lot.finishAt - props.now) else "Ended",
+			text = if phase == "finishing" then "Ending…" elseif live then countdown(lot.finishAt - props.now) else "Ended",
 			size = 46,
 			weight = 900,
 			position = UDim2.fromOffset(0, 390),
 			height = 60,
 			align = "center",
+			color = if phase == "closing" then RED else nil,
 		}),
+		Closing = if phase == "closing"
+			then e(MonolithText, {
+				text = `Final minutes: a bid now adds {AuctionConfig.snipeExtend // 60} min`,
+				size = 22,
+				weight = 800,
+				position = UDim2.fromOffset(0, 446),
+				height = 24,
+				align = "center",
+				color = RED,
+			})
+			else nil,
 		Rows = e(React.Fragment, nil, rows),
 		Status = e(MonolithText, {
 			text = status,
@@ -191,15 +252,15 @@ function Auction.face(props: any): any
 end
 
 function Auction.prompt(props: any): any
-	local lot = lotOf(props)
+	local lot, mine = view(props)
 	if not lot then
 		return nil
 	end
-	if lot.state == "live" then
-		return { text = "Bid", run = props.openWindow }
+	local phase = phaseOf(lot, props.now)
+	if bidding(phase) then
+		return { text = if mine and mine.amount > 0 then "Raise bid" else "Bid", run = props.openWindow }
 	end
-	local mine = props.bids[lot.id]
-	if lot.state == "ended" and mine and mine.won and not mine.claimed then
+	if phase == "ended" and mine and mine.won and not mine.claimed then
 		return { text = "Claim", run = props.openWindow }
 	end
 	return nil
@@ -207,7 +268,7 @@ end
 
 local function BidWindow(props: any)
 	local skin = useSkin()
-	local lot = lotOf(props)
+	local lot, mine = view(props)
 	local available = props.points.available
 	local suggested = if lot then Auction.suggest(lot, available, props.now) else 1
 	local text, setText = React.useState(tostring(suggested))
@@ -216,7 +277,6 @@ local function BidWindow(props: any)
 	if not lot then
 		return nil
 	end
-	local mine = props.bids[lot.id]
 
 	local function place()
 		local amount = tonumber(text)
@@ -316,7 +376,7 @@ local function ClaimWindow(props: any)
 	local skin = useSkin()
 	local busy, setBusy = React.useState(false)
 	local message, setMessage = React.useState(nil :: string?)
-	local lot = lotOf(props)
+	local lot, mine = view(props)
 	if not lot then
 		return nil
 	end
@@ -340,7 +400,6 @@ local function ClaimWindow(props: any)
 			end
 		end)
 	end
-	local mine = props.bids[lot.id]
 	return e(React.Fragment, nil, {
 		Won = e(WindowText, {
 			text = `You won a copy of {lot.name} for {Tokens.grouped(mine and mine.amount or 0)} {PointsConfig.name}.`,
@@ -371,11 +430,16 @@ local function ClaimWindow(props: any)
 end
 
 function Auction.window(props: any): any
-	local lot = lotOf(props)
+	local lot = view(props)
 	if not lot then
 		return nil
 	end
-	return if lot.state == "live" then e(BidWindow, props) else e(ClaimWindow, props)
+	local phase = phaseOf(lot, props.now)
+	if bidding(phase) then
+		return e(BidWindow, props)
+	end
+	-- Finishing: no window (the prompt has gone); ended: claiming.
+	return if phase == "ended" then e(ClaimWindow, props) else nil
 end
 
 return Auction
