@@ -7,8 +7,11 @@
 	without running a real auction to that point. An auction monolith with
 	a `Preview` attribute naming one of these shows it instead of its real
 	lot (only in Studio: Auction ignores the attribute in a live server).
-	Bidding or claiming on one reaches the server with a lot it doesn't
-	know, so it's refused.
+	Its windows open, but bidding or claiming on one is stopped before it
+	reaches the server (the lot's `preview` flag).
+
+	Times run from when this module first loads, so countdowns count down;
+	"closing" loops through its final two minutes.
 
 	The states (what the lot is, and where this player stands in it):
 	  none          no lot on the monolith
@@ -23,17 +26,24 @@
 	  claimed       ended, they won and have claimed (or already owned it)
 ]]
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local AuctionConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("AuctionConfig"))
+
 local AuctionPreviews = {}
 
 local ASSET = 62724852 -- Chestnut Bun: any catalogue item, for the thumbnail
 
+local start: number? = nil
+
 local function lot(now: number, fields: { [string]: any }): any
 	local base = {
 		id = "preview",
+		preview = true,
 		assetId = ASSET,
 		name = "Preview item",
 		copies = 50,
-		finishAt = now + 2 * 3600 + 754,
+		finishAt = (start or now) + 2 * 3600 + 754,
 		monolith = "",
 		state = "live",
 		top = 420,
@@ -64,10 +74,12 @@ local STATES: { [string]: (now: number) -> (any?, any?) } = {
 		return lot(now, {}), { amount = 80, winning = false, won = false, claimed = false }
 	end,
 	closing = function(now)
-		return lot(now, { finishAt = now + 95 }), { amount = 150, winning = true, won = false, claimed = false }
+		local window = AuctionConfig.snipeWindow
+		local into = (now - (start or now)) % window
+		return lot(now, { finishAt = now + window - into }), { amount = 150, winning = true, won = false, claimed = false }
 	end,
 	finishing = function(now)
-		return lot(now, { finishAt = now - 3 }), { amount = 150, winning = true, won = false, claimed = false }
+		return lot(now, { finishAt = (start or now) - 3 }), { amount = 150, winning = true, won = false, claimed = false }
 	end,
 	lost = function(now)
 		return lot(now, ENDED), { amount = 80, winning = false, won = false, claimed = false }
@@ -89,6 +101,7 @@ function AuctionPreviews.get(name: string, now: number): (boolean, any?, any?)
 	if not make then
 		return false, nil, nil
 	end
+	start = start or now
 	local made, mine = make(now)
 	return true, made, mine
 end

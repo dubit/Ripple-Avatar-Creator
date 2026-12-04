@@ -71,6 +71,7 @@ local REFUSALS: { [string]: string } = {
 	["try again"] = "Roblox didn't answer. Try again.",
 	["sold out"] = "There are no copies left to claim. Staff have been told.",
 	claimed = "You've already claimed it.",
+	preview = "This is a Studio preview, not a real auction, so it can't take bids or claims.",
 }
 
 local Auction = {}
@@ -141,15 +142,27 @@ local function countdown(seconds: number): string
 	return `{m}m {s}s`
 end
 
-function Auction.suggest(lot: any, available: number, now: number): number
+-- The least they can bid: what ranks, and more than their own bid.
+local function floorOf(lot: any, mine: any?): number
+	return if mine and mine.amount > 0 then math.max(lot.minimum, mine.amount + 1) else lot.minimum
+end
+
+-- The most they can bid: what's available, plus their own bid's hold if
+-- it's still winning (a raise only holds the difference).
+local function spendableOf(available: number, mine: any?): number
+	return available + (if mine and mine.winning then mine.amount else 0)
+end
+
+function Auction.suggest(lot: any, available: number, now: number, mine: any?): number
+	local floor = floorOf(lot, mine)
 	local spread = math.max(1, lot.top - lot.lowest)
 	local left = lot.finishAt - now
 	local share = if left > 3600 then 0.25 elseif left > 600 then 0.5 else 1
 	local suggested = lot.minimum + math.ceil(spread * share)
 	if lot.bids < lot.copies then
-		suggested = math.max(lot.minimum, math.ceil(lot.lowest * 0.5 + spread * share))
+		suggested = math.ceil(lot.lowest * 0.5 + spread * share)
 	end
-	return math.max(lot.minimum, math.min(suggested, available))
+	return math.max(floor, math.min(suggested, spendableOf(available, mine)))
 end
 
 function Auction.title(props: any): string
@@ -270,7 +283,7 @@ local function BidWindow(props: any)
 	local skin = useSkin()
 	local lot, mine = view(props)
 	local available = props.points.available
-	local suggested = if lot then Auction.suggest(lot, available, props.now) else 1
+	local suggested = if lot then Auction.suggest(lot, available, props.now, mine) else 1
 	local text, setText = React.useState(tostring(suggested))
 	local busy, setBusy = React.useState(false)
 	local message, setMessage = React.useState(nil :: string?)
@@ -282,6 +295,10 @@ local function BidWindow(props: any)
 		local amount = tonumber(text)
 		if not amount or busy then
 			setMessage(REFUSALS["bad amount"])
+			return
+		end
+		if lot.preview then
+			setMessage(REFUSALS.preview)
 			return
 		end
 		setBusy(true)
@@ -317,7 +334,8 @@ local function BidWindow(props: any)
 			height = 40,
 		}),
 		Yours = e(WindowText, {
-			text = `You have {Tokens.grouped(available)} {PointsConfig.name} available` .. (if mine and mine.amount > 0 then ` · your bid {Tokens.grouped(mine.amount)}` else ""),
+			text = (if mine and mine.amount > 0 then `Your bid {Tokens.grouped(mine.amount)} · ` else "")
+				.. `you can bid up to {Tokens.grouped(spendableOf(available, mine))} {PointsConfig.name}`,
 			style = Tokens.type.meta,
 			position = UDim2.fromOffset(0, skin.px(44)),
 			height = 40,
@@ -382,6 +400,10 @@ local function ClaimWindow(props: any)
 	end
 	local function claim()
 		if busy then
+			return
+		end
+		if lot.preview then
+			setMessage(REFUSALS.preview)
 			return
 		end
 		setBusy(true)
