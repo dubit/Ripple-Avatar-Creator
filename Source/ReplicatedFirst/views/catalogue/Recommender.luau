@@ -272,7 +272,18 @@ end
 
 -- What the server passed on for a ring, for its drop counts: how many
 -- items, and how many it had already left out as owned (count + those = the engine's list).
-type Sent = { count: number, ownedDropped: number }
+-- ids: what the engine sent, so the drop line can name the deleted ones.
+type Sent = { count: number, ownedDropped: number, ids: { number } }
+
+local function idsOf(items: { any }): { number }
+	local ids = {}
+	for _, item in items do
+		if type(item) == "table" and type(item.id) == "number" then
+			table.insert(ids, item.id)
+		end
+	end
+	return ids
+end
 
 -- The engine's list for this context, as items in its order, whether it
 -- fell back, and whether it went on the real Roblox avatar (nothing worn
@@ -302,16 +313,16 @@ local function fromEngine(context: Context): ({ Recommendation }?, boolean, stri
 			elseif type(answer) ~= "table" then "no answer"
 			else tostring(answer.detail or answer.error)
 		if ok and type(answer) == "table" and answer.error == "empty" then
-			return nil, false, why, false, { count = 0, ownedDropped = 0 } -- not a failure: nothing to go on at all
+			return nil, false, why, false, { count = 0, ownedDropped = 0, ids = {} } -- not a failure: nothing to go on at all
 		end
 		warn("[Recommender] engine failed:", why, if not ok then answer else "")
-		return nil, false, "Engine failed: " .. why, false, { count = 0, ownedDropped = 0 }
+		return nil, false, "Engine failed: " .. why, false, { count = 0, ownedDropped = 0, ids = {} }
 	end
 
 	local list = recommendationsOf(answer.items)
 	print(string.format("[Recommender] ring asked: server %.2fs (engine + ownership checks), item details %.2fs for %d items",
 		answered - started, os.clock() - answered, #answer.items))
-	local sent = { count = #answer.items, ownedDropped = if type(answer.ownedDropped) == "number" then answer.ownedDropped else 0 }
+	local sent = { count = #answer.items, ownedDropped = if type(answer.ownedDropped) == "number" then answer.ownedDropped else 0, ids = idsOf(answer.items) }
 	return list, answer.fallback == true, nil, answer.fromRoblox == true, sent
 end
 
@@ -425,6 +436,17 @@ local function reportDrops(context: Context, candidates: { Recommendation }, cho
 		excluded[item.id] = true
 		crowded[item.typeName] = true
 	end
+	-- Named for the engine developer: what they sent that isn't buyable.
+	local found: { [number]: boolean } = {}
+	for _, entry in candidates do
+		found[entry.item.id] = true
+	end
+	local deletedIds, offSaleIds = {}, {}
+	for _, id in sent.ids do
+		if not found[id] then
+			table.insert(deletedIds, id)
+		end
+	end
 	local counts = { deleted = sent.count - #candidates, shownBefore = 0, skipType = 0, owned = sent.ownedDropped, offSale = 0, crowded = 0, replaced = 0, spare = 0 }
 	local full = #chosen >= context.count
 	for _, entry in candidates do
@@ -439,6 +461,7 @@ local function reportDrops(context: Context, candidates: { Recommendation }, cho
 			counts.owned += 1
 		elseif item.offSale then
 			counts.offSale += 1
+			table.insert(offSaleIds, item.id)
 		elseif not full then
 			counts.spare += 1 -- shouldn't happen: a ring with room takes everything that fits
 		else
@@ -470,6 +493,9 @@ local function reportDrops(context: Context, candidates: { Recommendation }, cho
 		sent.count + sent.ownedDropped, if fallback then " (fallback: true)" else " (fallback: false)", #chosen, context.count,
 		counts.deleted, counts.shownBefore, counts.skipType, counts.owned, counts.offSale, counts.crowded, counts.replaced, counts.spare
 	))
+	if #deletedIds > 0 or #offSaleIds > 0 then
+		print(`[Recommender] ring drops ids: deleted or moderated [{table.concat(deletedIds, ", ")}], off sale [{table.concat(offSaleIds, ", ")}]`)
+	end
 end
 
 -- ===== Join-time prefetch =====
@@ -519,7 +545,7 @@ function Recommender.prefetch(worn: { Item }, tab: string)
 			fallback = ring.fallback == true,
 			fromRoblox = ring.fromRoblox == true,
 			-- (the rows request drops owned ones for all rows together)
-			sent = { count = #ring.items, ownedDropped = 0 },
+			sent = { count = #ring.items, ownedDropped = 0, ids = idsOf(ring.items) },
 		}
 	end
 	if type(row) == "table" and row.ok and type(row.items) == "table" then
@@ -548,7 +574,7 @@ function Recommender.prefetch(worn: { Item }, tab: string)
 			candidates = candidates,
 			fallback = row.fallback == true,
 			fromRoblox = row.fromRoblox == true,
-			sent = { count = #row.items, ownedDropped = 0 },
+			sent = { count = #row.items, ownedDropped = 0, ids = idsOf(row.items) },
 		}
 	end
 end
