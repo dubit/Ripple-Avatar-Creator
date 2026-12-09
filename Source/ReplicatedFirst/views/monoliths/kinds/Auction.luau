@@ -75,8 +75,8 @@ local MEDALS = { Color3.fromRGB(255, 204, 77), Color3.fromRGB(205, 214, 228), Co
 local FACE_ROWS = 5 -- top bidders on the face
 local CROWD_FACES = 7 -- faces in the crowd strip
 local FEED_LINES = 3 -- latest bids on the face
-local ITEM_HEIGHT = 3.2 -- studs over the drum's top: the item's centre
-local LABEL_HEIGHT = 7.4 -- and the time's
+local ITEM_HEIGHT = 8 -- studs over the drum's top: the item's centre (it's FloatingItem's 13.5 studs)
+local LABEL_HEIGHT = 17.5 -- and the time's
 
 local REFUSALS: { [string]: string } = {
 	closed = "This auction isn't taking bids.",
@@ -101,6 +101,7 @@ local Auction = {}
 Auction.shared = true
 Auction.bare = true
 Auction.turns = true
+Auction.promptHeight = 0.8 -- studs over the face's bottom: under the cards
 Auction.windowSize = Vector2.new(780, 500)
 
 -- ===== The lot =====

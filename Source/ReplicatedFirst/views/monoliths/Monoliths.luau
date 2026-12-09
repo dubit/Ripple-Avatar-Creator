@@ -29,6 +29,8 @@
 	                               face in the header
 	  bare: boolean?               true: no header on the face (no number,
 	                               title or player); the body fills it
+	  promptHeight: number?        studs over the slab's bottom for the
+	                               prompt (default PROMPT_HEIGHT)
 	  turns: boolean?              true: the monolith turns (about the Y
 	                               axis) to face this player; every part but
 	                               one named "Base" turns, about the Base's
@@ -194,7 +196,7 @@ local function Turner(props: { monolith: Model })
 end
 
 -- The prompt on a monolith's slab (made here, so it's this player's only).
-local function Prompt(props: { slab: BasePart, text: string?, object: string, onTrigger: () -> (), onHidden: () -> () })
+local function Prompt(props: { slab: BasePart, height: number?, text: string?, object: string, onTrigger: () -> (), onHidden: () -> () })
 	local promptRef = React.useRef(nil :: ProximityPrompt?)
 	local handlers = React.useRef({ trigger = props.onTrigger, hidden = props.onHidden })
 	handlers.current = { trigger = props.onTrigger, hidden = props.onHidden }
@@ -204,7 +206,7 @@ local function Prompt(props: { slab: BasePart, text: string?, object: string, on
 		-- middle, which is far over their head).
 		local spot = Instance.new("Attachment")
 		spot.Name = "MonolithPrompt"
-		spot.CFrame = CFrame.new(0, -props.slab.Size.Y / 2 + PROMPT_HEIGHT, -props.slab.Size.Z / 2)
+		spot.CFrame = CFrame.new(0, -props.slab.Size.Y / 2 + (props.height or PROMPT_HEIGHT), -props.slab.Size.Z / 2)
 		spot.Parent = props.slab
 		local prompt = Instance.new("ProximityPrompt")
 		prompt.Name = "MonolithPrompt"
@@ -225,7 +227,7 @@ local function Prompt(props: { slab: BasePart, text: string?, object: string, on
 			hidden:Disconnect()
 			spot:Destroy()
 		end
-	end, { props.slab })
+	end, { props.slab, props.height } :: { any })
 
 	React.useEffect(function()
 		local prompt = promptRef.current
@@ -344,6 +346,7 @@ local function Monoliths()
 		local prompt = kind.prompt(props)
 		prompts[key] = e(Prompt, {
 			slab = slab,
+			height = kind.promptHeight,
 			text = prompt and prompt.text or nil,
 			object = kind.title(props),
 			onTrigger = function()
