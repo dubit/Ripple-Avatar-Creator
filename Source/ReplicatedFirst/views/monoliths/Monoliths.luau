@@ -63,6 +63,7 @@ local useBoltState = require(hooks:WaitForChild("useBoltState"))
 local useBackInput = require(hooks:WaitForChild("useBackInput"))
 local MonolithFace = require(script.Parent:WaitForChild("MonolithFace"))
 local MonolithWindow = require(script.Parent:WaitForChild("MonolithWindow"))
+local WrappedFace = require(script.Parent:WaitForChild("WrappedFace"))
 
 local kindsFolder = script.Parent:WaitForChild("kinds")
 
@@ -294,25 +295,38 @@ local function Monoliths()
 		end
 		local props = propsFor(monolith, slab)
 		local key = monolith:GetFullName()
-		faces[key] = e("SurfaceGui", {
-			Adornee = slab,
-			Face = Enum.NormalId.Front,
-			SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud,
-			PixelsPerStud = PIXELS_PER_STUD,
-			LightInfluence = 0,
-			ClipsDescendants = true,
-			ResetOnSpawn = false,
-			ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+		local face = e(MonolithFace, {
+			number = monolith:GetAttribute("Number") :: number?,
+			title = kind.title(props),
+			userId = if kind.shared then nil else player.UserId,
+			bare = kind.bare,
 		}, {
-			Face = e(MonolithFace, {
-				number = monolith:GetAttribute("Number") :: number?,
-				title = kind.title(props),
-				userId = if kind.shared then nil else player.UserId,
-				bare = kind.bare,
-			}, {
-				Body = kind.face(props),
-			}),
+			Body = kind.face(props),
 		})
+		-- Spike: bent round a cylinder base (WrappedFace) if the model asks.
+		local drum = monolith:FindFirstChild("Base") -- optional
+		local degrees = monolith:GetAttribute("WrapDegrees")
+		if type(degrees) == "number" and drum and drum:IsA("Part") and drum.Shape == Enum.PartType.Cylinder then
+			local strips = monolith:GetAttribute("WrapStrips")
+			faces[key] = e(WrappedFace, {
+				slab = slab,
+				drum = drum,
+				degrees = degrees,
+				strips = if type(strips) == "number" then strips else 8,
+				pixelsPerStud = PIXELS_PER_STUD,
+			}, { Face = face })
+		else
+			faces[key] = e("SurfaceGui", {
+				Adornee = slab,
+				Face = Enum.NormalId.Front,
+				SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud,
+				PixelsPerStud = PIXELS_PER_STUD,
+				LightInfluence = 0,
+				ClipsDescendants = true,
+				ResetOnSpawn = false,
+				ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+			}, { Face = face })
+		end
 		if kind.turns then
 			extras[key .. "/Turn"] = e(Turner, { monolith = monolith })
 		end
