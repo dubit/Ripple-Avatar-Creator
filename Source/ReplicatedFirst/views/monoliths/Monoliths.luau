@@ -37,6 +37,10 @@
 	                               FloatingLabel), drawn in the portal
 	  windowSize: Vector2?         its window's size (design px), if not the
 	                               standard one
+	  shapes(props) -> { Shape }?  the face as FaceShapes (instead of face):
+	                               drawn as ordinary UI, or wrapped round
+	                               the cylinder Base of a monolith with a
+	                               CurvedFace attribute (CurvedFace; spike)
 	  face(props) -> element       the face's body (MonolithFace adds the
 	                               number, title and the player's name/face)
 	  title(props) -> string       "Sean's points"
@@ -63,7 +67,8 @@ local useBoltState = require(hooks:WaitForChild("useBoltState"))
 local useBackInput = require(hooks:WaitForChild("useBackInput"))
 local MonolithFace = require(script.Parent:WaitForChild("MonolithFace"))
 local MonolithWindow = require(script.Parent:WaitForChild("MonolithWindow"))
-local WrappedFace = require(script.Parent:WaitForChild("WrappedFace"))
+local FaceShapes = require(script.Parent:WaitForChild("FaceShapes"))
+local CurvedFace = require(script.Parent:WaitForChild("CurvedFace"))
 
 local kindsFolder = script.Parent:WaitForChild("kinds")
 
@@ -142,13 +147,15 @@ end
 local function Turner(props: { monolith: Model })
 	React.useEffect(function()
 		local monolith = props.monolith
-		local base = monolith:FindFirstChild("Base") -- optional: the part that stays put
+		-- The Base stays put, unless the face is painted on it (CurvedFace).
+		local base = monolith:FindFirstChild("Base") -- optional
+		local turnsBase = monolith:GetAttribute("CurvedFace") == true
 		local centre = if base and base:IsA("BasePart") then base.Position else monolith:GetPivot().Position
 		local pivot = CFrame.new(centre)
 		local slab = monolith.PrimaryPart :: BasePart
 		local parts: { [BasePart]: CFrame } = {}
 		for _, part in monolith:GetDescendants() do
-			if part:IsA("BasePart") and part ~= base then
+			if part:IsA("BasePart") and (part ~= base or turnsBase) then
 				parts[part] = pivot:ToObjectSpace(part.CFrame)
 			end
 		end
@@ -295,26 +302,27 @@ local function Monoliths()
 		end
 		local props = propsFor(monolith, slab)
 		local key = monolith:GetFullName()
-		local face = e(MonolithFace, {
-			number = monolith:GetAttribute("Number") :: number?,
-			title = kind.title(props),
-			userId = if kind.shared then nil else player.UserId,
-			bare = kind.bare,
-		}, {
-			Body = kind.face(props),
-		})
-		-- Spike: bent round a cylinder base (WrappedFace) if the model asks.
+		local shapes = if kind.shapes then kind.shapes(props) else nil
+		local face = if shapes
+			then e(FaceShapes.FlatFace, { shapes = shapes })
+			else e(MonolithFace, {
+				number = monolith:GetAttribute("Number") :: number?,
+				title = kind.title(props),
+				userId = if kind.shared then nil else player.UserId,
+				bare = kind.bare,
+			}, {
+				Body = kind.face(props),
+			})
+		-- Spike: painted round a cylinder Base if the model asks.
 		local drum = monolith:FindFirstChild("Base") -- optional
-		local degrees = monolith:GetAttribute("WrapDegrees")
-		if type(degrees) == "number" and drum and drum:IsA("Part") and drum.Shape == Enum.PartType.Cylinder then
-			local strips = monolith:GetAttribute("WrapStrips")
-			faces[key] = e(WrappedFace, {
-				slab = slab,
+		if shapes and monolith:GetAttribute("CurvedFace") == true and drum and drum:IsA("Part") and drum.Shape == Enum.PartType.Cylinder then
+			faces[key] = e(CurvedFace, {
 				drum = drum,
-				degrees = degrees,
-				strips = if type(strips) == "number" then strips else 16,
+				shapes = shapes,
+				width = slab.Size.X * PIXELS_PER_STUD,
+				height = slab.Size.Y * PIXELS_PER_STUD,
 				pixelsPerStud = PIXELS_PER_STUD,
-			}, { Face = face })
+			})
 		else
 			faces[key] = e("SurfaceGui", {
 				Adornee = slab,

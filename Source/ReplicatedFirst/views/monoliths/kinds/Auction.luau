@@ -49,12 +49,12 @@ local AuctionConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForCh
 
 local monoliths = script.Parent.Parent
 local views = monoliths.Parent
-local MonolithText = require(monoliths:WaitForChild("MonolithText"))
 local WindowText = require(monoliths:WaitForChild("WindowText"))
 local AuctionPreviews = require(monoliths:WaitForChild("AuctionPreviews"))
 local AuctionRanking = require(monoliths:WaitForChild("AuctionRanking"))
 local FloatingItem = require(monoliths:WaitForChild("FloatingItem"))
 local FloatingLabel = require(monoliths:WaitForChild("FloatingLabel"))
+local FaceShapes = require(monoliths:WaitForChild("FaceShapes"))
 local Tokens = require(views:WaitForChild("Tokens"))
 local Sounds = require(views:WaitForChild("Sounds"))
 local useSkin = require(views:WaitForChild("hooks"):WaitForChild("useSkin"))
@@ -260,125 +260,71 @@ end
 
 -- ===== The face =====
 
+-- The face is a list of shapes (FaceShapes), in face pixels: FACE_WIDTH
+-- across (the slab's 10 studs), so it can be drawn flat or wrapped round
+-- the drum.
+local FACE_WIDTH = 500
 local CARD_INSET = 6 -- px each side: room for the card's border (drawn outside it)
+local CARD_PAD_X, CARD_PAD_Y = 16, 10
+local CARD_STROKE = { color = Color3.fromRGB(200, 206, 216), width = 3 }
+local YOU_GREEN = Color3.fromRGB(120, 230, 160)
 
-local function Card(props: { y: number, height: number, children: any })
-	return e("Frame", {
-		Position = UDim2.fromOffset(CARD_INSET, props.y + CARD_INSET),
-		Size = UDim2.new(1, -2 * CARD_INSET, 0, props.height),
-		BackgroundColor3 = PANEL,
-		BorderSizePixel = 0,
-	}, {
-		Corner = e("UICorner", { CornerRadius = UDim.new(0, 18) }),
-		Stroke = e("UIStroke", { Color = Color3.fromRGB(200, 206, 216), Thickness = 3 }),
-		Padding = e("UIPadding", {
-			PaddingLeft = UDim.new(0, 16),
-			PaddingRight = UDim.new(0, 16),
-			PaddingTop = UDim.new(0, 10),
-			PaddingBottom = UDim.new(0, 10),
-		}),
-		Body = e(React.Fragment, nil, props.children),
-	})
+type Shape = FaceShapes.Shape
+
+local function text(list: { Shape }, x: number, y: number, w: number, h: number, value: string, size: number, weight: number, color: Color3, align: ("left" | "center" | "right")?, transparency: number?)
+	table.insert(list, { kind = "text", x = x, y = y, w = w, h = h, text = value, size = size, weight = weight, color = color, align = align, transparency = transparency } :: any)
 end
 
-local function Head(props: { userId: number, size: number, position: UDim2, z: number? })
-	return e("ImageLabel", {
-		Position = props.position,
-		Size = UDim2.fromOffset(props.size, props.size),
-		BackgroundColor3 = Color3.fromRGB(70, 80, 96),
-		Image = `rbxthumb://type=AvatarHeadShot&id={props.userId}&w=48&h=48`,
-		ZIndex = props.z or 1,
-	}, {
-		Corner = e("UICorner", { CornerRadius = UDim.new(0.5, 0) }),
-		Stroke = e("UIStroke", { Color = PANEL, Thickness = 2 }),
-	})
+local function box(list: { Shape }, x: number, y: number, w: number, h: number, radius: number, color: Color3, transparency: number?, stroke: any?)
+	table.insert(list, { kind = "box", x = x, y = y, w = w, h = h, radius = radius, color = color, transparency = transparency, stroke = stroke } :: any)
 end
 
--- One bidder on the face: rank, face, name, a bar for the bid, the bid.
-local function FaceRow(props: { y: number, rank: number, person: any, top: number, mine: boolean })
-	local person = props.person
-	local share = if props.top > 0 then math.clamp(person.amount / props.top, 0.04, 1) else 0
-	return e("Frame", {
-		Position = UDim2.fromOffset(0, props.y),
-		Size = UDim2.new(1, 0, 0, 44),
-		BackgroundColor3 = GREEN,
-		BackgroundTransparency = if props.mine then 0.4 else 1,
-		BorderSizePixel = 0,
-	}, {
-		Corner = e("UICorner", { CornerRadius = UDim.new(0, 10) }),
-		Bar = e("Frame", {
-			Position = UDim2.fromOffset(102, 34),
-			Size = UDim2.new(share, -(102 + 86) * share, 0, 6), -- of the room between name and bid
-			BackgroundColor3 = MEDALS[props.rank] or PAPER,
-			BackgroundTransparency = 0.35,
-			BorderSizePixel = 0,
-		}, {
-			Corner = e("UICorner", { CornerRadius = UDim.new(0.5, 0) }),
-		}),
-		Rank = e(MonolithText, {
-			text = `#{props.rank}`,
-			size = 26,
-			weight = 900,
-			color = MEDALS[props.rank] or PAPER,
-			position = UDim2.fromOffset(4, 0),
-			width = UDim.new(0, 56),
-			height = 40,
-		}),
-		Head = e(Head, { userId = person.headId or person.userId, size = 34, position = UDim2.fromOffset(60, 3) }),
-		Name = e(MonolithText, {
-			text = if props.mine then `{person.name or "?"} (you)` else person.name or "?",
-			size = 24,
-			weight = 800,
-			color = PAPER,
-			position = UDim2.fromOffset(102, 0),
-			width = UDim.new(1, -(102 + 86)),
-			height = 34,
-		}),
-		Amount = e(MonolithText, {
-			text = Tokens.grouped(person.amount),
-			size = 26,
-			weight = 900,
-			color = PAPER,
-			align = "right",
-			position = UDim2.new(1, -86, 0, 0),
-			width = UDim.new(0, 82),
-			height = 40,
-		}),
-	})
+-- A dark card at y, `height` tall; returns its content's left, top, width.
+local function card(list: { Shape }, y: number, height: number): (number, number, number)
+	box(list, CARD_INSET, y + CARD_INSET, FACE_WIDTH - 2 * CARD_INSET, height, 18, PANEL, nil, CARD_STROKE)
+	return CARD_INSET + CARD_PAD_X, y + CARD_INSET + CARD_PAD_Y, FACE_WIDTH - 2 * (CARD_INSET + CARD_PAD_X)
 end
 
-function Auction.face(props: any): any
+-- One bidder: rank, face, name, a bar for the bid, the bid.
+local function faceRow(list: { Shape }, x: number, y: number, w: number, rank: number, person: any, top: number, mine: boolean)
+	if mine then
+		box(list, x, y, w, 44, 10, GREEN, 0.4)
+	end
+	local share = if top > 0 then math.clamp(person.amount / top, 0.04, 1) else 0
+	local room = w - 102 - 86 -- between the name's start and the bid
+	box(list, x + 102, y + 34, math.max(6, room * share), 6, 3, MEDALS[rank] or PAPER, 0.35)
+	text(list, x + 4, y, 56, 40, `#{rank}`, 26, 900, MEDALS[rank] or PAPER)
+	table.insert(list, { kind = "head", x = x + 60, y = y + 3, size = 34, userId = person.headId or person.userId } :: any)
+	text(list, x + 102, y, room, 34, if mine then `{person.name or "?"} (you)` else person.name or "?", 24, 800, PAPER)
+	text(list, x + w - 86, y, 82, 40, Tokens.grouped(person.amount), 26, 900, PAPER, "right")
+end
+
+function Auction.shapes(props: any): { Shape }
+	local list: { Shape } = {}
 	local lot, mine = view(props)
 	if not lot then
-		return e(MonolithText, { text = "No auction here right now", size = 34, weight = 800, position = UDim2.fromOffset(0, 300), align = "center", wrap = true, height = 100 })
+		text(list, 0, 280, FACE_WIDTH, 60, "No auction here right now", 34, 800, Color3.fromRGB(26, 26, 30), "center")
+		return list
 	end
 	local phase = phaseOf(lot, props.now)
 	local ended = phase == "ended"
-	local userId = props.userId
 	local leaders = lot.leaders or {}
 
 	-- The crowd: copies, how many bid, a strip of their faces.
-	local crowd: { [string]: any } = {
-		Copies = e(MonolithText, {
-			text = `{Tokens.grouped(lot.copies)} {if lot.copies == 1 then "copy" else "copies"} · the top {Tokens.grouped(lot.copies)} bids win`,
-			size = 24,
-			weight = 800,
-			color = PAPER,
-			align = "center",
-			height = 32,
-		}),
-		Count = e(MonolithText, {
-			text = if ended
-				then `{Tokens.grouped(lot.bidders or 0)} bid · {Tokens.grouped(lot.winners or 0)} won`
-				else `{Tokens.grouped(lot.bidders or 0)} bidding`,
-			size = if ended then 26 else 34,
-			weight = 900,
-			color = PAPER,
-			position = UDim2.fromOffset(0, 36),
-			width = UDim.new(0.55, 0),
-			height = 44,
-		}),
-	}
+	local crowdHeight = 104
+	local x, y, w = card(list, 0, crowdHeight)
+	text(list, x, y, w, 32, `{Tokens.grouped(lot.copies)} {if lot.copies == 1 then "copy" else "copies"} · the top {Tokens.grouped(lot.copies)} bids win`, 24, 800, PAPER, "center")
+	text(
+		list,
+		x,
+		y + 36,
+		w * 0.55,
+		44,
+		if ended then `{Tokens.grouped(lot.bidders or 0)} bid · {Tokens.grouped(lot.winners or 0)} won` else `{Tokens.grouped(lot.bidders or 0)} bidding`,
+		if ended then 26 else 34,
+		900,
+		PAPER
+	)
 	local faces = {}
 	for _, person in leaders do
 		table.insert(faces, person)
@@ -386,34 +332,28 @@ function Auction.face(props: any): any
 	for _, person in lot.recent or {} do
 		table.insert(faces, person)
 	end
-	for index = 1, math.min(CROWD_FACES, #faces) do
+	-- Right to left, overlapping; the rightmost on top (drawn last).
+	for index = math.min(CROWD_FACES, #faces), 1, -1 do
 		local person = faces[#faces - index + 1]
-		crowd[`Face{index}`] = e(Head, {
-			userId = person.headId or person.userId,
-			size = 34,
-			position = UDim2.new(1, -34 - (index - 1) * 22, 0, 41),
-			z = CROWD_FACES - index + 1,
-		})
+		local fx = x + w - 34 - (index - 1) * 22
+		box(list, fx - 2, y + 39, 38, 38, 19, PANEL)
+		table.insert(list, { kind = "head", x = fx, y = y + 41, size = 34, userId = person.headId or person.userId } :: any)
 	end
 
-	-- The top bidders, the cut line, and the player's own row.
-	local rows: { [string]: any } = {
-		Heading = e(MonolithText, {
-			text = if ended then "WINNERS" else "TOP BIDDERS",
-			size = 24,
-			weight = 900,
-			color = PAPER,
-			align = "center",
-			height = 30,
-		}),
-	}
-	local y = 34
+	-- The top bidders, the cut line, and the player's own row (laid out
+	-- first, so the card can be drawn under them at the right height).
+	local boardY = crowdHeight + 12
+	local rows: { Shape } = {}
+	x, y, w = CARD_INSET + CARD_PAD_X, boardY + CARD_INSET + CARD_PAD_Y, FACE_WIDTH - 2 * (CARD_INSET + CARD_PAD_X)
+	local top = y
+	text(rows, x, y, w, 30, if ended then "WINNERS" else "TOP BIDDERS", 24, 900, PAPER, "center")
+	y += 34
 	local shownMine = false
 	for rank = 1, math.min(FACE_ROWS, #leaders) do
 		local person = leaders[rank]
-		local isMine = person.userId == userId
+		local isMine = person.userId == props.userId
 		shownMine = shownMine or isMine
-		rows[`Row{rank}`] = e(FaceRow, { y = y, rank = rank, person = person, top = lot.top, mine = isMine })
+		faceRow(rows, x, y, w, rank, person, lot.top, isMine)
 		y += 46
 		if rank == lot.copies and lot.bids > lot.copies then
 			break
@@ -422,15 +362,8 @@ function Auction.face(props: any): any
 	local cutText = if lot.bids >= lot.copies
 		then `#{Tokens.grouped(lot.copies)}: lowest bid that wins · {Tokens.grouped(lot.lowest)}`
 		else `{Tokens.grouped(lot.copies - lot.bids)} {if lot.copies - lot.bids == 1 then "copy" else "copies"} still free · any bid wins one`
-	rows.Cut = e("Frame", {
-		Position = UDim2.fromOffset(0, y + 2),
-		Size = UDim2.new(1, 0, 0, 34),
-		BackgroundColor3 = Tokens.color.accent,
-		BorderSizePixel = 0,
-	}, {
-		Corner = e("UICorner", { CornerRadius = UDim.new(0.5, 0) }),
-		Text = e(MonolithText, { text = cutText, size = 20, weight = 900, align = "center", height = 34 }),
-	})
+	box(rows, x, y + 2, w, 34, 17, Tokens.color.accent)
+	text(rows, x, y + 2, w, 34, cutText, 20, 900, Color3.fromRGB(26, 26, 30), "center")
 	y += 42
 	local you = nil
 	if not shownMine then
@@ -443,47 +376,25 @@ function Auction.face(props: any): any
 		end
 	end
 	if you then
-		rows.You = e(MonolithText, {
-			text = you,
-			size = 22,
-			weight = 800,
-			color = if mine and mine.winning or (mine and mine.won) then Color3.fromRGB(120, 230, 160) else PAPER,
-			align = "center",
-			position = UDim2.fromOffset(0, y),
-			height = 30,
-			wrap = true,
-		})
+		text(rows, x, y, w, 30, you, 22, 800, if mine and (mine.winning or mine.won) then YOU_GREEN else PAPER, "center")
 		y += 32
 	end
-	local boardHeight = y + 20
+	local boardHeight = (y - top) + CARD_PAD_Y * 2
+	card(list, boardY, boardHeight)
+	table.move(rows, 1, #rows, #list + 1, list)
 
 	-- The latest bids.
-	local feed: { [string]: any } = {
-		Heading = e(MonolithText, { text = "LATEST BIDS", size = 20, weight = 900, color = PAPER, transparency = 0.25, height = 26 }),
-	}
 	local recent = lot.recent or {}
-	for index = 1, math.min(FEED_LINES, #recent) do
-		local person = recent[index]
-		feed[`Line{index}`] = e(MonolithText, {
-			text = `{person.name or "?"} bid {Tokens.grouped(person.amount)} · {ago(props.now - (person.at or props.now))}`,
-			size = 22,
-			weight = 700,
-			color = PAPER,
-			position = UDim2.fromOffset(0, 26 + (index - 1) * 30),
-			height = 30,
-		})
+	if not ended and #recent > 0 then
+		local lines = math.min(FEED_LINES, #recent)
+		x, y, w = card(list, boardY + boardHeight + 12, 26 + lines * 30 + 20)
+		text(list, x, y, w, 26, "LATEST BIDS", 20, 900, PAPER, nil, 0.25)
+		for index = 1, lines do
+			local person = recent[index]
+			text(list, x, y + 26 + (index - 1) * 30, w, 30, `{person.name or "?"} bid {Tokens.grouped(person.amount)} · {ago(props.now - (person.at or props.now))}`, 22, 700, PAPER)
+		end
 	end
-	local showFeed = not ended and #recent > 0
-	local feedHeight = 26 + math.min(FEED_LINES, #recent) * 30 + 20
-
-	local crowdHeight = 104
-	local boardY = crowdHeight + 12
-	local feedY = boardY + boardHeight + 12
-	return e(React.Fragment, nil, {
-		Crowd = e(Card, { y = 0, height = crowdHeight }, crowd),
-		Board = e(Card, { y = boardY, height = boardHeight }, rows),
-		Feed = if showFeed then e(Card, { y = feedY, height = feedHeight }, feed) else nil,
-	})
+	return list
 end
 
 -- ===== The prompt =====
