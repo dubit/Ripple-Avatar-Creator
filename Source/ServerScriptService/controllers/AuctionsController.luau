@@ -11,6 +11,12 @@
 	    -> { ok = true } or { ok = false, error, minimum? }
 	    error: AuctionService.bid's reasons, or "busy" (too many requests)
 
+	"AuctionRanking"(lotId, page) (Bolt remote function)
+	    -> { ok = true, entries = { { rank, userId, name, amount } }, page,
+	    pages, total, mine = { rank, amount }? } or { ok = false, error }
+	    The window's full list (AuctionService.ranking), a page at a time.
+	    error: "closed" | "busy" | "unavailable"
+
 	"AuctionClaim"(lotId) (Bolt remote function)
 	    -> { ok = true, owned? } or { ok = false, error }
 	    Claiming follows dubit/vodafone-roblox's UgcFlow: the client only
@@ -56,11 +62,13 @@ setmetatable(AuctionsController, AbstractController)
 
 export type AuctionsController = typeof(setmetatable({}, AuctionsController)) & AbstractController.AbstractController
 
-local BUDGET = 6 -- requests per WINDOW seconds per player
+local BUDGET = 6 -- bids and claims per WINDOW seconds per player
+local PAGES = 12 -- ranking pages per WINDOW seconds per player (their own budget)
 local WINDOW = 10
 local PROMPT_TIMEOUT = 120 -- seconds before an unanswered claim prompt can be re-offered
 
 local recent: { [Player]: { number } } = {}
+local recentPages: { [Player]: { number } } = {}
 local prompting: { [Player]: { lotId: string, assetId: number, at: number } } = {}
 
 -- Lazy, like AbstractController (avoids a load-order dependency).
@@ -77,14 +85,15 @@ local function track(player: Player, eventName: string, params: { [string]: any 
 	end
 end
 
-local function allowed(player: Player): boolean
+local function allowed(player: Player, pages: boolean?): boolean
 	local now = os.clock()
-	local times = recent[player] or {}
-	recent[player] = times
+	local log = if pages then recentPages else recent
+	local times = log[player] or {}
+	log[player] = times
 	while times[1] and now - times[1] > WINDOW do
 		table.remove(times, 1)
 	end
-	if #times >= BUDGET then
+	if #times >= (if pages then PAGES else BUDGET) then
 		return false
 	end
 	table.insert(times, now)
@@ -105,6 +114,23 @@ local function bid(player: Player, lotId: any, amount: any): any
 	end
 	track(player, "bid_refused", { lot_id = lotId, reason = why })
 	return { ok = false, error = why, minimum = minimum }
+end
+
+local function ranking(player: Player, lotId: any, page: any): any
+	if type(lotId) ~= "string" or #lotId > 16 then
+		return { ok = false, error = "closed" }
+	end
+	if not allowed(player, true) then
+		return { ok = false, error = "busy" }
+	end
+	local wanted = if type(page) == "number" and page == page then math.floor(page) else 1
+	local found = AuctionService.ranking(lotId, wanted, player.UserId)
+	if not found then
+		return { ok = false, error = if AuctionService.lot(lotId) then "unavailable" else "closed" }
+	end
+	local answer = table.clone(found) :: any
+	answer.ok = true
+	return answer
 end
 
 -- The lot's monolith in the Workspace (tagged Monolith, named as the lot
@@ -250,9 +276,11 @@ function AuctionsController.new(): AuctionsController
 
 	Bolt.RemoteFunction("AuctionBid").OnServerInvoke = bid
 	Bolt.RemoteFunction("AuctionClaim").OnServerInvoke = claim
+	Bolt.RemoteFunction("AuctionRanking").OnServerInvoke = ranking
 	MarketplaceService.PromptPurchaseFinished:Connect(onPurchaseFinished)
 	Players.PlayerRemoving:Connect(function(player: Player)
 		recent[player] = nil
+		recentPages[player] = nil
 		prompting[player] = nil
 	end)
 

@@ -19,6 +19,14 @@
 	    minimum      the least a new bid must be to rank (1 until full,
 	                 then lowest + 1)
 	    winners      ended: how many won
+	    bidders      how many players have bid (live: everyone, in or out
+	                 of the top; ended: as it finished)
+	    leaders      the top few bids, best first: { userId, amount, name }
+	                 (ended: the top winners)
+	    recent       live: the latest few bids, newest first: { userId,
+	                 amount, at (os.time), name }
+	    typeName     the item's asset type ("Hat", "ShirtAccessory", …),
+	                 for its 3D model; nil if Roblox didn't say
 	  }
 
 	Staff (rank 200+) slash commands, as /auctionsmodel <command> …:
@@ -37,6 +45,8 @@ local AuctionsModel = {}
 AuctionsModel.__index = AuctionsModel
 setmetatable(AuctionsModel, AbstractModel)
 
+export type Person = { userId: number, amount: number, at: number?, name: string? }
+
 export type LotView = {
 	id: string,
 	assetId: number,
@@ -50,6 +60,10 @@ export type LotView = {
 	bids: number,
 	minimum: number,
 	winners: number?,
+	bidders: number,
+	leaders: { Person },
+	recent: { Person },
+	typeName: string?,
 }
 
 export type AuctionsModel = typeof(setmetatable({} :: {

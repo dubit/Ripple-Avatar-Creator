@@ -33,7 +33,10 @@
 	      sorted map "Bids_<id>"   key userId, value { amount, at (ms) },
 	                   sorted highest amount first, then earliest
 	      hash map "AuctionLive"   "<id>" -> the finish (anti-sniping moves
-	                   it atomically across servers); "settle_<id>" -> the
+	                   it atomically across servers); "stats_<id>" ->
+	                   { bidders, recent = { { userId, amount, at } } }
+	                   (how many have bid, and the latest RECENT bids, for
+	                   the face's crowd and feed); "settle_<id>" -> the
 	                   server settling it (expires, so a server that dies
 	                   mid-way is replaced; every settling step is
 	                   idempotent)
@@ -51,6 +54,13 @@
 		lot(lotId) -> Lot?           a known lot (settled ones carry result)
 		claimState(lotId, userId) -> ("prompted" | "claimed")?
 		setClaim(lotId, userId, state)
+		ranking(lotId, page, userId) -> Ranking?   one page (PAGE_SIZE) of
+		    the bids, best first (an ended lot: its winners), with names,
+		    and where `userId` stands
+
+	The lot's view (AuctionsModel) carries the top LEADERS bids and the
+	latest RECENT, each with the bidder's display name (looked up here and
+	cached; cross-server messages carry ids only, each server adds names).
 ]]
 
 local DataStoreService = game:GetService("DataStoreService")
@@ -68,6 +78,8 @@ local AuctionsModel = require(ServerScriptService.models.server.AuctionsModel)
 local BidsModel = require(ServerScriptService.models.userSession.BidsModel)
 
 local AuctionConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("AuctionConfig"))
+
+local UserService = game:GetService("UserService")
 
 local AuctionService = {}
 
@@ -88,6 +100,16 @@ export type Lot = {
 
 type Bid = { userId: number, amount: number, at: number }
 
+export type Entry = { userId: number, amount: number, at: number?, name: string? }
+type Stats = { bidders: number, recent: { Entry } }
+export type Ranking = {
+	entries: { Entry & { rank: number } },
+	page: number,
+	pages: number,
+	total: number,
+	mine: { rank: number, amount: number }?,
+}
+
 local STUDIO = RunService:IsStudio()
 local MEMORY_PREFIX = if STUDIO then "Studio_" else ""
 local TOPIC = "Auctions"
@@ -97,6 +119,11 @@ local AMOUNT_CEILING = 1e12
 local SETTLE_LOCK = 300 -- seconds a settling server holds the lot
 local REFRESH_INTERVAL = 60 -- seconds between re-reading the lot list
 local RETRIES = 3
+local LEADERS = 8 -- top bids on the view (the face shows some of them)
+local RECENT = 4 -- latest bids on the view (the face's feed)
+local PAGE_SIZE = 20 -- a page of the window's ranking
+local RANKING_TTL = 3 -- seconds a server reuses a lot's ranking it has read
+local RANKING_MAX = 5000 -- the most of a lot's ranking a page can reach
 
 local store = DataStoreService:GetDataStore(if STUDIO then "Auctions_Studio" else "Auctions")
 local live = MemoryStoreService:GetHashMap(MEMORY_PREFIX .. "AuctionLive")
@@ -195,6 +222,84 @@ local function finishOf(lot: Lot): number
 	return finish
 end
 
+-- ===== Names =====
+
+local names: { [number]: string } = {}
+
+-- Display names for these users (cached; one batched lookup for the rest).
+-- Someone Roblox can't name (a deleted account) shows as their id.
+local function nameAll(userIds: { number })
+	local missing = {}
+	for _, userId in userIds do
+		if not names[userId] and userId > 0 and not table.find(missing, userId) then
+			table.insert(missing, userId)
+		end
+	end
+	if #missing > 0 then
+		local ok, infos = pcall(function()
+			return UserService:GetUserInfosByUserIdsAsync(missing)
+		end)
+		if ok then
+			for _, info in infos do
+				names[info.Id] = info.DisplayName
+			end
+		else
+			warn(`[AuctionService] couldn't look up names: {infos}`)
+		end
+	end
+end
+
+local function nameOf(userId: number): string
+	return names[userId] or `#{userId}`
+end
+
+-- ===== Stats and rankings =====
+
+local function readStats(lotId: string): Stats
+	local ok, raw = pcall(function()
+		return live:GetAsync("stats_" .. lotId)
+	end)
+	return if ok and type(raw) == "table" then raw else { bidders = 0, recent = {} }
+end
+
+-- After a placed bid: one more bidder if it's their first, and the feed.
+local function addToStats(lot: Lot, userId: number, amount: number, first: boolean): Stats?
+	local ok, stats = pcall(function()
+		return live:UpdateAsync("stats_" .. lot.id, function(old: any)
+			local stats = if type(old) == "table" then old else { bidders = 0, recent = {} }
+			if first then
+				stats.bidders += 1
+			end
+			table.insert(stats.recent, 1, { userId = userId, amount = amount, at = os.time() })
+			while #stats.recent > RECENT do
+				table.remove(stats.recent)
+			end
+			return stats
+		end, expiryOf(lot))
+	end)
+	if not ok then
+		warn(`[AuctionService] couldn't update {lot.id}'s stats: {stats}`)
+		return nil
+	end
+	return stats
+end
+
+-- A lot's bids, best first, read at most every RANKING_TTL seconds here.
+-- `count`: how many are wanted (the list may be shorter: that's all).
+local rankings: { [string]: { at: number, list: { Bid }, complete: boolean } } = {}
+local function rankingOf(lotId: string, count: number): { Bid }?
+	local cached = rankings[lotId]
+	if cached and os.clock() - cached.at < RANKING_TTL and (cached.complete or #cached.list >= count) then
+		return cached.list
+	end
+	local list = topBids(lotId, count)
+	if not list then
+		return nil
+	end
+	rankings[lotId] = { at = os.clock(), list = list, complete = #list < count }
+	return list
+end
+
 -- ===== What everyone sees =====
 
 local function stateOf(lot: Lot): "live" | "ended" | "cancelled"
@@ -204,7 +309,16 @@ local function stateOf(lot: Lot): "live" | "ended" | "cancelled"
 	return if lot.result then "ended" else "live"
 end
 
-local function viewOf(lot: Lot, top: { Bid }?): AuctionsModel.LotView
+local function entriesOf(list: { any }, count: number): { Entry }
+	local entries = {}
+	for index = 1, math.min(count, #list) do
+		local entry = list[index]
+		table.insert(entries, { userId = entry.userId, amount = entry.amount, at = entry.at })
+	end
+	return entries
+end
+
+local function viewOf(lot: Lot, top: { Bid }?, stats: Stats?): AuctionsModel.LotView
 	local view: AuctionsModel.LotView = {
 		id = lot.id,
 		assetId = lot.assetId,
@@ -218,6 +332,9 @@ local function viewOf(lot: Lot, top: { Bid }?): AuctionsModel.LotView
 		bids = 0,
 		minimum = 1,
 		winners = if lot.result then #lot.result.winners else nil,
+		bidders = 0,
+		leaders = {},
+		recent = {},
 	}
 	local bids = if lot.result then lot.result.winners else top
 	if bids and #bids > 0 then
@@ -225,11 +342,58 @@ local function viewOf(lot: Lot, top: { Bid }?): AuctionsModel.LotView
 		view.lowest = bids[#bids].amount
 		view.bids = #bids
 		view.minimum = if #bids >= lot.copies then view.lowest + 1 else 1
+		view.leaders = entriesOf(bids, LEADERS)
+	end
+	if lot.result then
+		view.bidders = (lot.result :: any).bidders or #lot.result.winners
+	elseif stats then
+		view.bidders = math.max(stats.bidders, view.bids)
+		view.recent = entriesOf(stats.recent, RECENT)
 	end
 	return view
 end
 
+-- Puts names on a view's people and the item's type on it (yields for
+-- any not yet known).
+local function named(view: AuctionsModel.LotView): AuctionsModel.LotView
+	local item = AvatarService.resolve(view.assetId, "Asset")
+	view.typeName = if item then item.typeName else nil
+	local ids = {}
+	for _, entry in view.leaders do
+		table.insert(ids, entry.userId)
+	end
+	for _, entry in view.recent do
+		table.insert(ids, entry.userId)
+	end
+	nameAll(ids)
+	for _, entry in view.leaders do
+		entry.name = nameOf(entry.userId)
+	end
+	for _, entry in view.recent do
+		entry.name = nameOf(entry.userId)
+	end
+	return view
+end
+
+-- A view for a message: no names (each server adds its own), so it stays
+-- well inside MessagingService's 1 kB.
+local function compact(view: AuctionsModel.LotView): any
+	local copy = table.clone(view) :: any
+	local function strip(list: { any }): { any }
+		local out = {}
+		for _, entry in list do
+			table.insert(out, { userId = entry.userId, amount = entry.amount, at = entry.at })
+		end
+		return out
+	end
+	copy.leaders = strip(view.leaders)
+	copy.recent = strip(view.recent)
+	copy.typeName = nil
+	return copy
+end
+
 local function show(view: AuctionsModel.LotView)
+	named(view)
 	local model = AuctionsModel.get()
 	if model then
 		model:setLot(view)
@@ -237,9 +401,15 @@ local function show(view: AuctionsModel.LotView)
 end
 
 -- Recompute a lot's view here and tell the other servers (batched).
-local function refreshLot(lot: Lot)
-	local top = if lot.result or lot.cancelled then nil else topBids(lot.id, lot.copies)
-	show(viewOf(lot, top))
+-- `stats`: already known (a bid just updated them), else read.
+local function refreshLot(lot: Lot, stats: Stats?)
+	local open = not lot.result and not lot.cancelled
+	local top = if open then topBids(lot.id, lot.copies) else nil
+	if top then
+		-- Just read: ranks within the top come from this, not another read.
+		rankings[lot.id] = { at = os.clock(), list = top, complete = #top < lot.copies }
+	end
+	show(viewOf(lot, top, if open then stats or readStats(lot.id) else nil))
 	toPublish[lot.id] = true
 end
 
@@ -249,7 +419,7 @@ local function flushPublishes()
 		local model = AuctionsModel.get()
 		local view = model and model.lots[lotId]
 		local message = if view
-			then HttpService:JSONEncode({ id = lotId, view = view })
+			then HttpService:JSONEncode({ id = lotId, view = compact(view) })
 			else HttpService:JSONEncode({ id = lotId, removed = true })
 		pcall(function()
 			MessagingService:PublishAsync(TOPIC, message)
@@ -271,9 +441,16 @@ local function refreshPlayerBid(player: Player, lot: Lot)
 				break
 			end
 		end
+		local rank = nil
+		for index, winner in lot.result.winners do
+			if winner.userId == player.UserId then
+				rank = index
+				break
+			end
+		end
 		local claim = if won then AuctionService.claimState(lot.id, player.UserId) else nil
 		if won or model.bids[lot.id] then
-			model:set(lot.id, { amount = if won then amount else (model.bids[lot.id] and model.bids[lot.id].amount or 0), winning = false, won = won, claimed = claim == "claimed" })
+			model:set(lot.id, { amount = if won then amount else (model.bids[lot.id] and model.bids[lot.id].amount or 0), winning = false, won = won, claimed = claim == "claimed", rank = rank or 0 })
 		end
 		return
 	end
@@ -286,7 +463,8 @@ local function refreshPlayerBid(player: Player, lot: Lot)
 	end)
 	if ok and type(value) == "table" then
 		local record = PointsService.read(player.UserId)
-		model:set(lot.id, { amount = value.amount, winning = record ~= nil and record.holds[holdIdOf(lot.id)] ~= nil })
+		local winning = record ~= nil and record.holds[holdIdOf(lot.id)] ~= nil
+		model:set(lot.id, { amount = value.amount, winning = winning, rank = if winning then AuctionService.rankOf(lot, player.UserId) else 0 })
 	end
 end
 
@@ -308,8 +486,9 @@ local function loadLot(lotId: string)
 	if not lot.result and not lot.cancelled then
 		finishOf(lot)
 	end
-	local top = if lot.result or lot.cancelled then nil else topBids(lot.id, lot.copies)
-	show(viewOf(lot, top))
+	local open = not lot.result and not lot.cancelled
+	local top = if open then topBids(lot.id, lot.copies) else nil
+	show(viewOf(lot, top, if open then readStats(lot.id) else nil))
 	for _, player in Players:GetPlayers() do
 		task.spawn(refreshPlayerBid, player, lot)
 	end
@@ -569,11 +748,12 @@ function AuctionService.bid(player: Player, lotId: string, amount: any): (boolea
 			end
 		end
 	end
+	local stats = addToStats(lot, userId, amount, type(mine) ~= "table")
+	refreshLot(lot, stats)
 	local bids = BidsModel.get(key)
 	if bids then
-		bids:set(lotId, { amount = amount, winning = not outbidMe })
+		bids:set(lotId, { amount = amount, winning = not outbidMe, rank = if outbidMe then 0 else AuctionService.rankOf(lot, userId) })
 	end
-	refreshLot(lot)
 	if outbidMe then
 		local view = AuctionsModel.get() and (AuctionsModel.get() :: any).lots[lotId]
 		return false, "outbid", view and view.minimum or nil
@@ -632,7 +812,7 @@ local function settle(lot: Lot)
 			warn(`[AuctionService] lot {lot.id}: {bid.userId} couldn't pay {bid.amount} ({why}); not a winner`)
 		end
 	end
-	local result = { winners = winners, settledAt = os.time() }
+	local result = { winners = winners, settledAt = os.time(), bidders = readStats(lot.id).bidders }
 	local saved = retry("save result " .. lot.id, function()
 		store:UpdateAsync("lot_" .. lot.id, function(old: any)
 			if type(old) ~= "table" then
@@ -672,6 +852,53 @@ local function checkFinished()
 			end
 		end
 	end
+end
+
+-- ===== Rankings =====
+
+-- Where a live bid stands (1 = top), if it's in the top `copies`; else 0.
+function AuctionService.rankOf(lot: Lot, userId: number): number
+	local list = rankingOf(lot.id, lot.copies) or {}
+	for index = 1, math.min(lot.copies, #list) do
+		if list[index].userId == userId then
+			return index
+		end
+	end
+	return 0
+end
+
+function AuctionService.ranking(lotId: string, page: number, userId: number): Ranking?
+	local lot = lots[lotId]
+	if not lot or lot.cancelled then
+		return nil
+	end
+	-- An ended lot ranks its winners (the other bids aren't kept).
+	local list: { any }? = if lot.result then lot.result.winners else rankingOf(lotId, RANKING_MAX)
+	if not list then
+		return nil
+	end
+	local total = #list
+	local pages = math.max(1, math.ceil(total / PAGE_SIZE))
+	page = math.clamp(page, 1, pages)
+	local entries = {}
+	local ids = {}
+	for rank = (page - 1) * PAGE_SIZE + 1, math.min(page * PAGE_SIZE, total) do
+		local entry = list[rank]
+		table.insert(entries, { rank = rank, userId = entry.userId, amount = entry.amount, at = entry.at })
+		table.insert(ids, entry.userId)
+	end
+	nameAll(ids)
+	for _, entry in entries do
+		entry.name = nameOf(entry.userId)
+	end
+	local mine = nil
+	for rank, entry in list do
+		if entry.userId == userId then
+			mine = { rank = rank, amount = entry.amount }
+			break
+		end
+	end
+	return { entries = entries, page = page, pages = pages, total = total, mine = mine }
 end
 
 -- ===== Claims =====

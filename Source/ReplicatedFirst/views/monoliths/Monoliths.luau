@@ -27,6 +27,14 @@
 	  shared: boolean?             true: the monolith isn't the player's own
 	                               (an auction), so its face has no name or
 	                               face in the header
+	  turns: boolean?              true: the monolith turns (about the Y
+	                               axis) to face this player; every part but
+	                               one named "Base" turns, about the Base's
+	                               centre (or the model's pivot)
+	  above(props) -> element?     things floating over it (FloatingItem,
+	                               FloatingLabel), drawn in the portal
+	  windowSize: Vector2?         its window's size (design px), if not the
+	                               standard one
 	  face(props) -> element       the face's body (MonolithFace adds the
 	                               number, title and the player's name/face)
 	  title(props) -> string       "Sean's points"
@@ -41,6 +49,7 @@
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local React = require(ReplicatedStorage:WaitForChild("Packages"):WaitForChild("React"))
 local ReactRoblox = require(ReplicatedStorage:WaitForChild("Packages"):WaitForChild("ReactRoblox"))
@@ -61,6 +70,7 @@ local TAG = "Monolith"
 local PIXELS_PER_STUD = 50
 local PROMPT_DISTANCE = 12
 local PROMPT_HEIGHT = 3 -- studs above the slab's bottom: an avatar's chest
+local TURN_RATE = 5 -- how fast a turning monolith catches up (per second)
 
 local DEFAULT_POINTS = { ready = false, balance = 0, held = 0, available = 0, totals = {}, counts = {}, recent = {}, pages = 0 }
 local DEFAULT_AUCTIONS = { lots = {} }
@@ -118,6 +128,59 @@ local function useNow(): number
 		end
 	end, {})
 	return now
+end
+
+local function yawOf(direction: Vector3): number
+	return math.atan2(-direction.X, -direction.Z)
+end
+
+-- Turns a monolith to face this player (locally: everyone sees it facing
+-- them). Its parts go back where they were when it unmounts.
+local function Turner(props: { monolith: Model })
+	React.useEffect(function()
+		local monolith = props.monolith
+		local base = monolith:FindFirstChild("Base") -- optional: the part that stays put
+		local centre = if base and base:IsA("BasePart") then base.Position else monolith:GetPivot().Position
+		local pivot = CFrame.new(centre)
+		local slab = monolith.PrimaryPart :: BasePart
+		local parts: { [BasePart]: CFrame } = {}
+		for _, part in monolith:GetDescendants() do
+			if part:IsA("BasePart") and part ~= base then
+				parts[part] = pivot:ToObjectSpace(part.CFrame)
+			end
+		end
+		local home = yawOf(slab.CFrame.LookVector)
+		local turned = 0 -- radians from home
+		local connection = RunService.RenderStepped:Connect(function(dt: number)
+			local character = Players.LocalPlayer.Character
+			local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if not root then
+				return
+			end
+			local flat = (root.Position - centre) * Vector3.new(1, 0, 1)
+			if flat.Magnitude < 0.5 then
+				return
+			end
+			-- The slab's front (its look vector) toward the player.
+			local wanted = yawOf(flat) - home
+			local gap = (wanted - turned + math.pi) % (2 * math.pi) - math.pi
+			if math.abs(gap) < 1e-3 then
+				return
+			end
+			turned += gap * (1 - math.exp(-TURN_RATE * dt))
+			local turn = pivot * CFrame.Angles(0, turned, 0)
+			for part, offset in parts do
+				part.CFrame = turn * offset
+			end
+		end)
+		return function()
+			connection:Disconnect()
+			for part, offset in parts do
+				part.CFrame = pivot * offset
+			end
+		end
+	end, { props.monolith })
+	return nil
 end
 
 -- The prompt on a monolith's slab (made here, so it's this player's only).
@@ -219,6 +282,7 @@ local function Monoliths()
 
 	local faces = {}
 	local prompts = {}
+	local extras = {}
 	local window = nil
 	for _, monolith in monoliths do
 		local slab = monolith.PrimaryPart
@@ -246,6 +310,12 @@ local function Monoliths()
 				Body = kind.face(props),
 			}),
 		})
+		if kind.turns then
+			extras[key .. "/Turn"] = e(Turner, { monolith = monolith })
+		end
+		if kind.above then
+			faces[key .. "/Above"] = kind.above(props)
+		end
 		local prompt = kind.prompt(props)
 		prompts[key] = e(Prompt, {
 			slab = slab,
@@ -261,6 +331,7 @@ local function Monoliths()
 		if open == monolith and kind.window then
 			window = e(MonolithWindow, {
 				title = kind.title(props),
+				size = kind.windowSize,
 				onClose = props.closeWindow,
 			}, {
 				Content = kind.window(props),
@@ -271,6 +342,7 @@ local function Monoliths()
 	return e(React.Fragment, nil, {
 		Faces = ReactRoblox.createPortal(faces, folder),
 		Prompts = e(React.Fragment, nil, prompts),
+		Turners = e(React.Fragment, nil, extras),
 		Window = window,
 	})
 end

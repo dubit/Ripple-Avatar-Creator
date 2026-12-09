@@ -11,6 +11,8 @@
 	    winning   live: their bid is in the top `copies` (points held)
 	    won       ended: they won (their points were spent)
 	    claimed   they've claimed their copy (or already owned it)
+	    rank      where their bid stands, 1 = top (live: while winning;
+	              ended: among the winners); 0 if it's not in the top
 	  }
 ]]
 
@@ -25,6 +27,7 @@ export type Bid = {
 	winning: boolean,
 	won: boolean,
 	claimed: boolean,
+	rank: number?,
 }
 
 export type BidsModel = typeof(setmetatable({} :: {

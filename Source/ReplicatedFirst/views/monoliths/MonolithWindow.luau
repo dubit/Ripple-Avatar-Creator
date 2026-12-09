@@ -8,7 +8,8 @@
 	button or a tap outside (Monoliths also closes it on Back and when the
 	player walks away).
 
-	Props: title, onClose; children: the content.
+	Props: title, onClose, size? (Vector2, design px; default WIDTH x
+	HEIGHT); children: the content.
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -28,8 +29,9 @@ local e = React.createElement
 
 local WIDTH, HEIGHT = 460, 420
 
-local function MonolithWindow(props: { title: string, onClose: () -> (), children: any })
+local function MonolithWindow(props: { title: string, onClose: () -> (), size: Vector2?, children: any })
 	local skin = useSkin()
+	local size = props.size or Vector2.new(WIDTH, HEIGHT)
 	return e("TextButton", {
 		Name = "MonolithWindow",
 		Size = UDim2.fromScale(1, 1),
@@ -46,7 +48,7 @@ local function MonolithWindow(props: { title: string, onClose: () -> (), childre
 		Dialog = e("Frame", {
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.fromScale(0.5, 0.5),
-			Size = UDim2.fromOffset(skin.px(WIDTH), skin.px(HEIGHT)),
+			Size = UDim2.fromOffset(skin.px(size.X), skin.px(size.Y)),
 			BackgroundTransparency = 1,
 			ZIndex = 41,
 		}, {
