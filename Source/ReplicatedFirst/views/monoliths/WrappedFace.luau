@@ -10,6 +10,11 @@
 	SurfaceGui draws the whole face but clips to that slice. Side by side
 	they make one picture spanning `degrees` of the drum.
 
+	No seams: every slice is a whole number of pixels, and each strip is
+	BLEED pixels wider on both sides than its slice, drawing its
+	neighbours' edge pixels too, so the strips overlap instead of meeting
+	edge to edge (where the renderer leaves a hairline).
+
 	The strips follow the slab (the invisible face part in front of the
 	drum, which Monoliths turns to face the player), so the picture turns
 	with it. The face is `width` x `height` pixels: the arc's length by the
@@ -32,6 +37,7 @@ local React = require(ReplicatedStorage:WaitForChild("Packages"):WaitForChild("R
 local e = React.createElement
 
 local LIFT = 0.03 -- studs off the drum's surface
+local BLEED = 3 -- pixels each strip overlaps its neighbours, either side
 
 type Props = {
 	slab: BasePart,
@@ -55,9 +61,12 @@ local function WrappedFace(props: Props)
 	local slice = arc / count
 	local chord = 2 * (radius + LIFT) * math.sin(slice / 2)
 	local height = props.slab.Size.Y
-	local width = math.floor(radius * arc * props.pixelsPerStud) -- the face's pixels across
-	local sliceWidth = width / count
+	-- Whole pixels per slice (a fraction leaves a seam where slices meet).
+	local sliceWidth = math.floor(radius * arc * props.pixelsPerStud / count)
+	local width = sliceWidth * count -- the face's pixels across
 	local pixelsHigh = math.floor(height * props.pixelsPerStud)
+	-- Each strip, with its overlap: the part grows by the same share.
+	local stripWidth = chord * (sliceWidth + 2 * BLEED) / sliceWidth
 
 	React.useEffect(function()
 		local folder = Instance.new("Folder")
@@ -78,7 +87,7 @@ local function WrappedFace(props: Props)
 			part.CanTouch = false
 			part.CastShadow = false
 			part.Transparency = 1
-			part.Size = Vector3.new(chord, height, 0.05)
+			part.Size = Vector3.new(stripWidth, height, 0.05)
 			part.CFrame = props.slab.CFrame * offsets[index]
 			part.Parent = folder
 			made[index] = part
@@ -100,7 +109,7 @@ local function WrappedFace(props: Props)
 			connection:Disconnect()
 			folder:Destroy()
 		end
-	end, { props.slab, props.drum, props.degrees, count } :: { any })
+	end, { props.slab, props.drum, props.degrees, count, stripWidth } :: { any })
 
 	local guis: { [string]: any } = {}
 	for index, part in parts do
@@ -109,14 +118,14 @@ local function WrappedFace(props: Props)
 			Adornee = part,
 			Face = Enum.NormalId.Front,
 			SizingMode = Enum.SurfaceGuiSizingMode.FixedSize,
-			CanvasSize = Vector2.new(sliceWidth, pixelsHigh),
+			CanvasSize = Vector2.new(sliceWidth + 2 * BLEED, pixelsHigh),
 			LightInfluence = 0,
 			ClipsDescendants = true,
 			ResetOnSpawn = false,
 			ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		}, {
 			Whole = e("Frame", {
-				Position = UDim2.fromOffset(-(index - 1) * sliceWidth, 0),
+				Position = UDim2.fromOffset(BLEED - (index - 1) * sliceWidth, 0),
 				Size = UDim2.fromOffset(width, pixelsHigh),
 				BackgroundTransparency = 1,
 			}, props.children),

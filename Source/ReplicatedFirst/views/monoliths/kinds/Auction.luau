@@ -260,10 +260,12 @@ end
 
 -- ===== The face =====
 
+local CARD_INSET = 6 -- px each side: room for the card's border (drawn outside it)
+
 local function Card(props: { y: number, height: number, children: any })
 	return e("Frame", {
-		Position = UDim2.fromOffset(0, props.y),
-		Size = UDim2.new(1, 0, 0, props.height),
+		Position = UDim2.fromOffset(CARD_INSET, props.y + CARD_INSET),
+		Size = UDim2.new(1, -2 * CARD_INSET, 0, props.height),
 		BackgroundColor3 = PANEL,
 		BorderSizePixel = 0,
 	}, {
