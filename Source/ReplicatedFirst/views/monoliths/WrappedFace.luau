@@ -15,6 +15,11 @@
 	neighbours' edge pixels too, so the strips overlap instead of meeting
 	edge to edge (where the renderer leaves a hairline).
 
+	At the joins, bright flat colours (the orange cut bar) still show faint
+	lines close up: Roblox smooths every SurfaceGui's outermost pixel, and
+	overlapping more, or staggering the strips in depth, didn't hide it
+	(tried 2026-12-09). More strips make the lines finer.
+
 	The strips follow the slab (the invisible face part in front of the
 	drum, which Monoliths turns to face the player), so the picture turns
 	with it. The face is `width` x `height` pixels: the arc's length by the
@@ -22,7 +27,7 @@
 
 	Turned on per monolith by a `WrapDegrees` attribute (e.g. 90) on a
 	model with a cylinder named "Base"; `WrapStrips` sets the slices
-	(default 8). Without them, Monoliths draws the flat face as before.
+	(default 16). Without them, Monoliths draws the flat face as before.
 
 	Props:
 	  slab, drum (the cylinder), degrees, strips, pixelsPerStud

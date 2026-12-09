@@ -312,7 +312,7 @@ local function Monoliths()
 				slab = slab,
 				drum = drum,
 				degrees = degrees,
-				strips = if type(strips) == "number" then strips else 8,
+				strips = if type(strips) == "number" then strips else 16,
 				pixelsPerStud = PIXELS_PER_STUD,
 			}, { Face = face })
 		else
