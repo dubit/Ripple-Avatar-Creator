@@ -5,10 +5,12 @@
 	`monolith` is this model's Name; a live one first, else the latest that
 	ended).
 
-	Shared, not the player's own: no name or face in the header, and the
-	whole monolith (all but its "Base") turns to face whoever looks at it.
-	Over it float the item (FloatingItem: its 3D model, bobbing and
-	swaying) and the time left or how it ended (FloatingLabel).
+	Shared, not the player's own, and bare: no header, the cards are the
+	whole face. The monolith is a drum (its "Base", a cylinder just tall
+	enough for the cards) with an invisible face part (its PrimaryPart) on
+	its front that turns round it to face whoever looks at it. Over the drum
+	float the item (FloatingItem: its 3D model, bobbing and swaying) and
+	the time left or how it ended (FloatingLabel).
 
 	The face is the race (user, 2026-12-09: a top-N that shows thousands
 	bid and a few are in contention, as real people):
@@ -18,7 +20,6 @@
 	    that's in
 	  · the player's own row (rank and bid, or what it takes to get in)
 	  · the latest bids, as they come
-	  · their standing (winning / outbid / won …)
 	The window (the prompt) has the bid or claim on the left and the full
 	ranking, a page at a time, on the right (AuctionRanking).
 
@@ -74,8 +75,8 @@ local MEDALS = { Color3.fromRGB(255, 204, 77), Color3.fromRGB(205, 214, 228), Co
 local FACE_ROWS = 5 -- top bidders on the face
 local CROWD_FACES = 7 -- faces in the crowd strip
 local FEED_LINES = 3 -- latest bids on the face
-local ITEM_HEIGHT = 4.5 -- studs over the slab's top: the item's centre
-local LABEL_HEIGHT = 9.5 -- and the time's
+local ITEM_HEIGHT = 3.2 -- studs over the drum's top: the item's centre
+local LABEL_HEIGHT = 7.4 -- and the time's
 
 local REFUSALS: { [string]: string } = {
 	closed = "This auction isn't taking bids.",
@@ -98,6 +99,7 @@ local REFUSALS: { [string]: string } = {
 
 local Auction = {}
 Auction.shared = true
+Auction.bare = true
 Auction.turns = true
 Auction.windowSize = Vector2.new(780, 500)
 
@@ -245,11 +247,14 @@ function Auction.above(props: any): any
 			text, color = if mine.claimed then "You won" else "You won!", GREEN
 		end
 	end
+	-- Over the drum (the Base), or the slab if there's none.
+	local drum = props.monolith:FindFirstChild("Base") -- optional
+	local over = if drum and drum:IsA("BasePart") then drum else props.slab
 	return e(React.Fragment, nil, {
 		Item = if lot.typeName
-			then e(FloatingItem, { slab = props.slab, assetId = lot.assetId, typeName = lot.typeName, height = ITEM_HEIGHT })
+			then e(FloatingItem, { slab = props.slab, over = over, assetId = lot.assetId, typeName = lot.typeName, height = ITEM_HEIGHT })
 			else nil,
-		Time = e(FloatingLabel, { slab = props.slab, height = LABEL_HEIGHT, caption = caption, text = text, color = color }),
+		Time = e(FloatingLabel, { over = over, height = LABEL_HEIGHT, caption = caption, text = text, color = color }),
 	})
 end
 
@@ -349,7 +354,6 @@ function Auction.face(props: any): any
 	local ended = phase == "ended"
 	local userId = props.userId
 	local leaders = lot.leaders or {}
-	local status, statusColor = standing(phase, mine)
 
 	-- The crowd: copies, how many bid, a strip of their faces.
 	local crowd: { [string]: any } = {
@@ -477,16 +481,6 @@ function Auction.face(props: any): any
 		Crowd = e(Card, { y = 0, height = crowdHeight }, crowd),
 		Board = e(Card, { y = boardY, height = boardHeight }, rows),
 		Feed = if showFeed then e(Card, { y = feedY, height = feedHeight }, feed) else nil,
-		Status = e(MonolithText, {
-			text = status,
-			size = 30,
-			weight = 900,
-			position = UDim2.new(0, 0, 1, -70),
-			height = 60,
-			wrap = true,
-			align = "center",
-			color = statusColor,
-		}),
 	})
 end
 

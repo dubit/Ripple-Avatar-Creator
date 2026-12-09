@@ -27,6 +27,8 @@
 	  shared: boolean?             true: the monolith isn't the player's own
 	                               (an auction), so its face has no name or
 	                               face in the header
+	  bare: boolean?               true: no header on the face (no number,
+	                               title or player); the body fills it
 	  turns: boolean?              true: the monolith turns (about the Y
 	                               axis) to face this player; every part but
 	                               one named "Base" turns, about the Base's
@@ -306,6 +308,7 @@ local function Monoliths()
 				number = monolith:GetAttribute("Number") :: number?,
 				title = kind.title(props),
 				userId = if kind.shared then nil else player.UserId,
+				bare = kind.bare,
 			}, {
 				Body = kind.face(props),
 			}),

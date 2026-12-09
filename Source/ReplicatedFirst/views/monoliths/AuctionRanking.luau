@@ -176,6 +176,9 @@ local function AuctionRanking(props: { lot: any, userId: number })
 		then `{Tokens.grouped(lot.winners or 0)} winners · {Tokens.grouped(lot.bidders or 0)} bid`
 		else `{Tokens.grouped(lot.bidders or 0)} bidding · the top {Tokens.grouped(lot.copies)} win`
 	local mine = data and data.mine
+	local pages = if data then data.pages else 1
+	local atFirst = page <= 1
+	local atLast = page >= pages
 	return e(React.Fragment, nil, {
 		Headline = e(WindowText, {
 			text = headline,
@@ -214,6 +217,7 @@ local function AuctionRanking(props: { lot: any, userId: number })
 			size = 36,
 			width = 44,
 			icon = "chevron_left",
+			disabled = atFirst,
 			position = UDim2.new(0, 0, 1, -skin.px(36)),
 			onActivated = function()
 				setPage(math.max(1, page - 1))
@@ -223,6 +227,7 @@ local function AuctionRanking(props: { lot: any, userId: number })
 			text = if data then `Page {data.page} of {data.pages}` else "",
 			style = Tokens.type.meta,
 			align = "center",
+			transparency = if pages <= 1 then Tokens.alpha.textQuiet else 0,
 			position = UDim2.new(0, skin.px(50), 1, -skin.px(28)),
 			width = UDim.new(0, skin.px(120)),
 		}),
@@ -231,6 +236,7 @@ local function AuctionRanking(props: { lot: any, userId: number })
 			size = 36,
 			width = 44,
 			icon = "chevron_right",
+			disabled = atLast,
 			position = UDim2.new(0, skin.px(176), 1, -skin.px(36)),
 			onActivated = function()
 				if data then
@@ -244,6 +250,7 @@ local function AuctionRanking(props: { lot: any, userId: number })
 				size = 36,
 				width = 110,
 				label = "Find me",
+				disabled = math.ceil(mine.rank / PAGE_SIZE) == page,
 				position = UDim2.new(1, -skin.px(110), 1, -skin.px(36)),
 				onActivated = function()
 					setPage(math.ceil(mine.rank / PAGE_SIZE))

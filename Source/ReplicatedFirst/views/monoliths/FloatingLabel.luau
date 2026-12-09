@@ -9,8 +9,8 @@
 	it inside the Monoliths portal (PlayerGui), adorned to the slab.
 
 	Props:
-	  slab       the monolith's slab
-	  height     studs from the slab's top to the label's centre
+	  over       the part it hangs over (a slab, or a drum: see topOf)
+	  height     studs from that part's top to the label's centre
 	  caption    the small line above ("TIME REMAINING")
 	  text       the big line
 	  color?     the big line's colour (default ink)
@@ -29,11 +29,19 @@ local INK = Color3.fromRGB(20, 20, 24)
 local WIDTH, HEIGHT = 18, 4.6 -- studs
 local MAX_DISTANCE = 150
 
-local function FloatingLabel(props: { slab: BasePart, height: number, caption: string, text: string, color: Color3? })
+-- Half an upright part's height (an upright cylinder's height is its X).
+local function halfHeight(part: BasePart): number
+	if part:IsA("Part") and part.Shape == Enum.PartType.Cylinder then
+		return part.Size.X / 2
+	end
+	return part.Size.Y / 2
+end
+
+local function FloatingLabel(props: { over: BasePart, height: number, caption: string, text: string, color: Color3? })
 	return e("BillboardGui", {
-		Adornee = props.slab,
+		Adornee = props.over,
 		Size = UDim2.fromScale(WIDTH, HEIGHT),
-		StudsOffsetWorldSpace = Vector3.new(0, props.slab.Size.Y / 2 + props.height, 0),
+		StudsOffsetWorldSpace = Vector3.new(0, halfHeight(props.over) + props.height, 0),
 		LightInfluence = 0,
 		MaxDistance = MAX_DISTANCE,
 		ResetOnSpawn = false,

@@ -10,7 +10,9 @@
 	model is scaled to fit SIZE studs.
 
 	Props:
-	  slab       the monolith's slab: the item floats over its top
+	  slab       the monolith's slab: the item faces the way it faces
+	  over?      the part it floats over (default the slab): its top,
+	             at its centre (an upright cylinder: its drum)
 	  assetId    the item
 	  typeName   its asset type ("Hat", "ShirtAccessory", …)
 	  height?    studs from the slab's top to the item's centre (default 4)
@@ -30,7 +32,18 @@ local BOB_PERIOD = 3 -- seconds
 local SWAY = math.rad(18) -- either side of facing the front
 local SWAY_PERIOD = 7 -- seconds
 
-local function FloatingItem(props: { slab: BasePart, assetId: number, typeName: string, height: number? })
+-- The top centre of a part standing upright (a cylinder lies along its X
+-- axis, so an upright one's top is along X).
+local function topOf(part: BasePart): Vector3
+	if part:IsA("Part") and part.Shape == Enum.PartType.Cylinder then
+		local axis = part.CFrame.RightVector
+		local up = if axis.Y >= 0 then axis else -axis
+		return part.Position + up * part.Size.X / 2
+	end
+	return part.Position + part.CFrame.UpVector * part.Size.Y / 2
+end
+
+local function FloatingItem(props: { slab: BasePart, over: BasePart?, assetId: number, typeName: string, height: number? })
 	React.useEffect(function()
 		local item = {
 			id = props.assetId,
@@ -64,7 +77,7 @@ local function FloatingItem(props: { slab: BasePart, assetId: number, typeName: 
 			connection = RunService.RenderStepped:Connect(function(dt: number)
 				clock += dt
 				local slab = props.slab
-				local top = slab.CFrame * CFrame.new(0, slab.Size.Y / 2 + (props.height or 4), 0)
+				local top = CFrame.new(topOf(props.over or slab) + Vector3.new(0, props.height or 4, 0))
 				local bob = math.sin(clock / BOB_PERIOD * 2 * math.pi) * BOB
 				local sway = math.sin(clock / SWAY_PERIOD * 2 * math.pi) * SWAY
 				-- Facing out of the slab's front (its look vector: an item's
@@ -82,7 +95,7 @@ local function FloatingItem(props: { slab: BasePart, assetId: number, typeName: 
 				model:Destroy()
 			end
 		end
-	end, { props.slab, props.assetId, props.typeName } :: { any })
+	end, { props.slab, props.over, props.assetId, props.typeName } :: { any })
 	return nil
 end
 

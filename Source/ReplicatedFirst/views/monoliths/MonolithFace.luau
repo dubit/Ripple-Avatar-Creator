@@ -9,8 +9,8 @@
 	Drawn on a SurfaceGui at 50 pixels per stud, so a 10 x 23 slab is
 	500 x 1150; sizes here are those pixels.
 
-	Props: number?, title, userId?; children: the body (fills below the
-	header). No userId (a shared monolith, like an auction): no face, and
+	Props: number?, title, userId?, bare?; children: the body (fills below
+	the header). bare: no header at all, the body fills the face. No userId (a shared monolith, like an auction): no face, and
 	the title takes the whole row.
 ]]
 
@@ -24,7 +24,13 @@ local e = React.createElement
 
 local HEAD = 96
 
-local function MonolithFace(props: { number: number?, title: string, userId: number?, children: any })
+local function MonolithFace(props: { number: number?, title: string, userId: number?, bare: boolean?, children: any })
+	if props.bare then
+		return e("Frame", {
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+		}, props.children)
+	end
 	local inset = if props.userId then HEAD + 20 else 0
 	-- With no number, the header moves up to the top.
 	local top = if props.number then 104 else 0
