@@ -7,10 +7,13 @@
 
 	Shared, not the player's own, and bare: no header, the cards are the
 	whole face. The monolith is a drum (its "Base", a cylinder just tall
-	enough for the cards) with an invisible face part (its PrimaryPart) on
-	its front that turns round it to face whoever looks at it. Over the drum
-	float the item (FloatingItem: its 3D model, bobbing and swaying) and
-	the time left or how it ended (FloatingLabel).
+	enough for the boards, with room under them for the prompt) that spins
+	steadily (spin), with two boards wrapped round it four times, 1, 2, 1,
+	2 (boards; CurvedFace): the leaderboard, and the rest. Its PrimaryPart
+	is an invisible part on the drum's front the boards' size: it sets
+	their size and height, and holds the prompt, which stays put. Over the
+	drum float the item (FloatingItem: its 3D model, bobbing and swaying)
+	and the time left or how it ended (FloatingLabel).
 
 	The face is the race (user, 2026-12-09: a top-N that shows thousands
 	bid and a few are in contention, as real people):
@@ -100,8 +103,8 @@ local REFUSALS: { [string]: string } = {
 local Auction = {}
 Auction.shared = true
 Auction.bare = true
-Auction.turns = true
-Auction.promptHeight = 0.8 -- studs over the face's bottom: under the cards
+Auction.spin = 12 -- degrees a second: the drum turns steadily, so everyone sees both boards
+Auction.promptHeight = -0.5 -- studs from the boards' bottom: under them, near the floor
 Auction.windowSize = Vector2.new(780, 500)
 
 -- ===== The lot =====
@@ -261,10 +264,12 @@ end
 
 -- ===== The face =====
 
--- The face is a list of shapes (FaceShapes), in face pixels: FACE_WIDTH
--- across (the slab's 10 studs), so it can be drawn flat or wrapped round
--- the drum.
+-- The face is boards of shapes (FaceShapes), in face pixels: FACE_WIDTH
+-- across and BOARD_HEIGHT down (the slab's 10 x 6.8 studs), wrapped round
+-- the drum (or the first drawn flat).
 local FACE_WIDTH = 500
+local BOARD_HEIGHT = 340
+local ROW = 40 -- a bidder's row
 local CARD_INSET = 6 -- px each side: room for the card's border (drawn outside it)
 local CARD_PAD_X, CARD_PAD_Y = 16, 10
 local CARD_STROKE = { color = Color3.fromRGB(200, 206, 216), width = 3 }
@@ -289,29 +294,75 @@ end
 -- One bidder: rank, face, name, a bar for the bid, the bid.
 local function faceRow(list: { Shape }, x: number, y: number, w: number, rank: number, person: any, top: number, mine: boolean)
 	if mine then
-		box(list, x, y, w, 44, 10, GREEN, 0.4)
+		box(list, x, y, w, ROW - 2, 10, GREEN, 0.4)
 	end
 	local share = if top > 0 then math.clamp(person.amount / top, 0.04, 1) else 0
 	local room = w - 102 - 86 -- between the name's start and the bid
-	box(list, x + 102, y + 34, math.max(6, room * share), 6, 3, MEDALS[rank] or PAPER, 0.35)
-	text(list, x + 4, y, 56, 40, `#{rank}`, 26, 900, MEDALS[rank] or PAPER)
-	table.insert(list, { kind = "head", x = x + 60, y = y + 3, size = 34, userId = person.headId or person.userId } :: any)
-	text(list, x + 102, y, room, 34, if mine then `{person.name or "?"} (you)` else person.name or "?", 24, 800, PAPER)
-	text(list, x + w - 86, y, 82, 40, Tokens.grouped(person.amount), 26, 900, PAPER, "right")
+	box(list, x + 102, y + ROW - 10, math.max(6, room * share), 5, 2.5, MEDALS[rank] or PAPER, 0.35)
+	text(list, x + 4, y, 56, ROW - 4, `#{rank}`, 24, 900, MEDALS[rank] or PAPER)
+	table.insert(list, { kind = "head", x = x + 62, y = y + 3, size = 30, userId = person.headId or person.userId } :: any)
+	text(list, x + 102, y, room, ROW - 10, if mine then `{person.name or "?"} (you)` else person.name or "?", 22, 800, PAPER)
+	text(list, x + w - 86, y, 82, ROW - 4, Tokens.grouped(person.amount), 24, 900, PAPER, "right")
 end
 
-function Auction.shapes(props: any): { Shape }
-	local list: { Shape } = {}
-	local lot, mine = view(props)
-	if not lot then
-		text(list, 0, 280, FACE_WIDTH, 60, "No auction here right now", 34, 800, Color3.fromRGB(26, 26, 30), "center")
-		return list
+-- Moves every shape down by dy (to centre a board's content).
+local function shift(list: { Shape }, dy: number): { Shape }
+	for _, shape in list do
+		(shape :: any).y += dy
 	end
-	local phase = phaseOf(lot, props.now)
-	local ended = phase == "ended"
-	local leaders = lot.leaders or {}
+	return list
+end
 
-	-- The crowd: copies, how many bid, a strip of their faces.
+-- The leaderboard: the top bidders (or winners), the cut line, and the
+-- player's own row when they're not in it.
+local function leaderboard(props: any, lot: any, mine: any?, ended: boolean): ({ Shape }, number)
+	local list: { Shape } = {}
+	local rows: { Shape } = {}
+	local leaders = lot.leaders or {}
+	local x, y, w = CARD_INSET + CARD_PAD_X, CARD_INSET + CARD_PAD_Y, FACE_WIDTH - 2 * (CARD_INSET + CARD_PAD_X)
+	local top = y
+	text(rows, x, y, w, 30, if ended then "WINNERS" else "TOP BIDDERS", 24, 900, PAPER, "center")
+	y += 34
+	local shownMine = false
+	for rank = 1, math.min(FACE_ROWS, #leaders) do
+		local person = leaders[rank]
+		local isMine = person.userId == props.userId
+		shownMine = shownMine or isMine
+		faceRow(rows, x, y, w, rank, person, lot.top, isMine)
+		y += ROW
+		if rank == lot.copies and lot.bids > lot.copies then
+			break
+		end
+	end
+	local cutText = if lot.bids >= lot.copies
+		then `#{Tokens.grouped(lot.copies)}: lowest bid that wins · {Tokens.grouped(lot.lowest)}`
+		else `{Tokens.grouped(lot.copies - lot.bids)} {if lot.copies - lot.bids == 1 then "copy" else "copies"} still free · any bid wins one`
+	box(rows, x, y + 2, w, 34, 17, Tokens.color.accent)
+	text(rows, x, y + 2, w, 34, cutText, 20, 900, Color3.fromRGB(26, 26, 30), "center")
+	y += 40
+	local you = nil
+	if not shownMine then
+		if hasBid(mine) and (mine.rank or 0) > 0 then
+			you = `You · #{Tokens.grouped(mine.rank)} · {Tokens.grouped(mine.amount)}` .. (if ended then " · won" else " · winning")
+		elseif hasBid(mine) then
+			you = if ended then `You · {Tokens.grouped(mine.amount)} · not in the top` else `You · {Tokens.grouped(mine.amount)} · outbid: {Tokens.grouped(floorOf(lot, mine))}+ gets back in`
+		elseif not ended then
+			you = `You · {Tokens.grouped(lot.minimum)}+ wins a copy · you have {Tokens.grouped(props.points.available)}`
+		end
+	end
+	if you then
+		text(rows, x, y, w, 30, you, 22, 800, if mine and (mine.winning or mine.won) then YOU_GREEN else PAPER, "center")
+		y += 32
+	end
+	local height = (y - top) + CARD_PAD_Y * 2
+	card(list, 0, height)
+	table.move(rows, 1, #rows, #list + 1, list)
+	return list, height + CARD_INSET * 2
+end
+
+-- The rest: copies, how many bid and a strip of their faces; the latest bids.
+local function info(props: any, lot: any, ended: boolean): ({ Shape }, number)
+	local list: { Shape } = {}
 	local crowdHeight = 104
 	local x, y, w = card(list, 0, crowdHeight)
 	text(list, x, y, w, 32, `{Tokens.grouped(lot.copies)} {if lot.copies == 1 then "copy" else "copies"} · the top {Tokens.grouped(lot.copies)} bids win`, 24, 800, PAPER, "center")
@@ -327,7 +378,7 @@ function Auction.shapes(props: any): { Shape }
 		PAPER
 	)
 	local faces = {}
-	for _, person in leaders do
+	for _, person in lot.leaders or {} do
 		table.insert(faces, person)
 	end
 	for _, person in lot.recent or {} do
@@ -340,62 +391,38 @@ function Auction.shapes(props: any): { Shape }
 		box(list, fx - 2, y + 39, 38, 38, 19, PANEL)
 		table.insert(list, { kind = "head", x = fx, y = y + 41, size = 34, userId = person.headId or person.userId } :: any)
 	end
-
-	-- The top bidders, the cut line, and the player's own row (laid out
-	-- first, so the card can be drawn under them at the right height).
-	local boardY = crowdHeight + 12
-	local rows: { Shape } = {}
-	x, y, w = CARD_INSET + CARD_PAD_X, boardY + CARD_INSET + CARD_PAD_Y, FACE_WIDTH - 2 * (CARD_INSET + CARD_PAD_X)
-	local top = y
-	text(rows, x, y, w, 30, if ended then "WINNERS" else "TOP BIDDERS", 24, 900, PAPER, "center")
-	y += 34
-	local shownMine = false
-	for rank = 1, math.min(FACE_ROWS, #leaders) do
-		local person = leaders[rank]
-		local isMine = person.userId == props.userId
-		shownMine = shownMine or isMine
-		faceRow(rows, x, y, w, rank, person, lot.top, isMine)
-		y += 46
-		if rank == lot.copies and lot.bids > lot.copies then
-			break
-		end
-	end
-	local cutText = if lot.bids >= lot.copies
-		then `#{Tokens.grouped(lot.copies)}: lowest bid that wins · {Tokens.grouped(lot.lowest)}`
-		else `{Tokens.grouped(lot.copies - lot.bids)} {if lot.copies - lot.bids == 1 then "copy" else "copies"} still free · any bid wins one`
-	box(rows, x, y + 2, w, 34, 17, Tokens.color.accent)
-	text(rows, x, y + 2, w, 34, cutText, 20, 900, Color3.fromRGB(26, 26, 30), "center")
-	y += 42
-	local you = nil
-	if not shownMine then
-		if hasBid(mine) and (mine.rank or 0) > 0 then
-			you = `You · #{Tokens.grouped(mine.rank)} · {Tokens.grouped(mine.amount)}` .. (if ended then " · won" else " · winning")
-		elseif hasBid(mine) then
-			you = if ended then `You · {Tokens.grouped(mine.amount)} · not in the top` else `You · {Tokens.grouped(mine.amount)} · outbid: {Tokens.grouped(floorOf(lot, mine))}+ gets back in`
-		elseif not ended then
-			you = `You · {Tokens.grouped(lot.minimum)}+ wins a copy · you have {Tokens.grouped(props.points.available)}`
-		end
-	end
-	if you then
-		text(rows, x, y, w, 30, you, 22, 800, if mine and (mine.winning or mine.won) then YOU_GREEN else PAPER, "center")
-		y += 32
-	end
-	local boardHeight = (y - top) + CARD_PAD_Y * 2
-	card(list, boardY, boardHeight)
-	table.move(rows, 1, #rows, #list + 1, list)
-
-	-- The latest bids.
+	local height = crowdHeight + CARD_INSET * 2
 	local recent = lot.recent or {}
 	if not ended and #recent > 0 then
 		local lines = math.min(FEED_LINES, #recent)
-		x, y, w = card(list, boardY + boardHeight + 12, 26 + lines * 30 + 20)
+		local feedHeight = 26 + lines * 30 + 20
+		x, y, w = card(list, crowdHeight + 12, feedHeight)
 		text(list, x, y, w, 26, "LATEST BIDS", 20, 900, PAPER, nil, 0.25)
 		for index = 1, lines do
 			local person = recent[index]
 			text(list, x, y + 26 + (index - 1) * 30, w, 30, `{person.name or "?"} bid {Tokens.grouped(person.amount)} · {ago(props.now - (person.at or props.now))}`, 22, 700, PAPER)
 		end
+		height = crowdHeight + 12 + feedHeight + CARD_INSET * 2
 	end
-	return list
+	return list, height
+end
+
+-- Two boards, each BOARD_HEIGHT tall with its content centred: the
+-- leaderboard, and the rest (CurvedFace puts them round the drum 1, 2, 1, 2).
+function Auction.boards(props: any): { { Shape } }
+	local lot, mine = view(props)
+	if not lot then
+		local list: { Shape } = {}
+		text(list, 0, BOARD_HEIGHT / 2 - 30, FACE_WIDTH, 60, "No auction here right now", 34, 800, Color3.fromRGB(26, 26, 30), "center")
+		return { list }
+	end
+	local ended = phaseOf(lot, props.now) == "ended"
+	local first, firstHeight = leaderboard(props, lot, mine, ended)
+	local second, secondHeight = info(props, lot, ended)
+	return {
+		shift(first, math.max(0, (BOARD_HEIGHT - firstHeight) / 2)),
+		shift(second, math.max(0, (BOARD_HEIGHT - secondHeight) / 2)),
+	}
 end
 
 -- ===== The prompt =====

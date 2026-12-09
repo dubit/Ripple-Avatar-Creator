@@ -39,10 +39,14 @@
 	                               FloatingLabel), drawn in the portal
 	  windowSize: Vector2?         its window's size (design px), if not the
 	                               standard one
-	  shapes(props) -> { Shape }?  the face as FaceShapes (instead of face):
-	                               drawn as ordinary UI, or wrapped round
-	                               the cylinder Base of a monolith with a
-	                               CurvedFace attribute (CurvedFace; spike)
+	  boards(props) -> { { Shape } }?   the face as boards of FaceShapes
+	                               (instead of face): wrapped round the
+	                               cylinder Base of a monolith with a
+	                               CurvedFace attribute, four round it
+	                               (CurvedFace; spike), else the first drawn
+	                               as ordinary UI
+	  spin: number?                degrees a second the Base turns, steadily
+	                               (the face turns with it; the prompt stays)
 	  face(props) -> element       the face's body (MonolithFace adds the
 	                               number, title and the player's name/face)
 	  title(props) -> string       "Sean's points"
@@ -195,6 +199,24 @@ local function Turner(props: { monolith: Model })
 	return nil
 end
 
+-- Spins a monolith's Base steadily about its own upright axis (locally).
+local function Spinner(props: { base: BasePart, degreesPerSecond: number })
+	React.useEffect(function()
+		local base = props.base
+		local home = base.CFrame
+		local turned = 0
+		local connection = RunService.RenderStepped:Connect(function(dt: number)
+			turned = (turned + math.rad(props.degreesPerSecond) * dt) % (2 * math.pi)
+			base.CFrame = CFrame.new(home.Position) * CFrame.Angles(0, turned, 0) * home.Rotation
+		end)
+		return function()
+			connection:Disconnect()
+			base.CFrame = home
+		end
+	end, { props.base, props.degreesPerSecond } :: { any })
+	return nil
+end
+
 -- The prompt on a monolith's slab (made here, so it's this player's only).
 local function Prompt(props: { slab: BasePart, height: number?, text: string?, object: string, onTrigger: () -> (), onHidden: () -> () })
 	local promptRef = React.useRef(nil :: ProximityPrompt?)
@@ -304,9 +326,9 @@ local function Monoliths()
 		end
 		local props = propsFor(monolith, slab)
 		local key = monolith:GetFullName()
-		local shapes = if kind.shapes then kind.shapes(props) else nil
-		local face = if shapes
-			then e(FaceShapes.FlatFace, { shapes = shapes })
+		local boards = if kind.boards then kind.boards(props) else nil
+		local face = if boards
+			then e(FaceShapes.FlatFace, { shapes = boards[1] })
 			else e(MonolithFace, {
 				number = monolith:GetAttribute("Number") :: number?,
 				title = kind.title(props),
@@ -317,14 +339,22 @@ local function Monoliths()
 			})
 		-- Spike: painted round a cylinder Base if the model asks.
 		local drum = monolith:FindFirstChild("Base") -- optional
-		if shapes and monolith:GetAttribute("CurvedFace") == true and drum and drum:IsA("Part") and drum.Shape == Enum.PartType.Cylinder then
+		if boards and monolith:GetAttribute("CurvedFace") == true and drum and drum:IsA("Part") and drum.Shape == Enum.PartType.Cylinder then
+			-- The boards are the slab's size, as far down from the drum's top
+			-- as the slab's top is (an upright cylinder's height is its X).
+			local drumTop = drum.Position.Y + drum.Size.X / 2
+			local slabTop = slab.Position.Y + slab.Size.Y / 2
 			faces[key] = e(CurvedFace, {
 				drum = drum,
-				shapes = shapes,
+				boards = boards,
 				width = slab.Size.X * PIXELS_PER_STUD,
 				height = slab.Size.Y * PIXELS_PER_STUD,
+				top = (drumTop - slabTop) * PIXELS_PER_STUD,
 				pixelsPerStud = PIXELS_PER_STUD,
 			})
+			if kind.spin then
+				extras[key .. "/Spin"] = e(Spinner, { base = drum, degreesPerSecond = kind.spin })
+			end
 		else
 			faces[key] = e("SurfaceGui", {
 				Adornee = slab,
