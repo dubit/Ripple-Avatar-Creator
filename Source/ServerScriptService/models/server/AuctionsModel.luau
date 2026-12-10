@@ -29,13 +29,13 @@
 	                 for its 3D model; nil if Roblox didn't say
 	  }
 
+	Lots come from the auction drums in the Workspace (their AssetId,
+	Copies and Finish attributes: see AuctionService), not commands.
+
 	Staff (rank 200+) slash commands, as /auctionsmodel <command> …:
-		create <assetId> <copies> <finish> <monolith>
-		    finish: "+90m", "+2h", "+3d", or UTC "2026-12-05T18:00"
-		    monolith: the Name of a Workspace model tagged Monolith
 		cancel <lotId>      a live lot: bids released, nobody wins
 		remove <lotId>      an ended or cancelled lot leaves the list (its
-		                    monolith stops offering claims)
+		                    drum stops offering claims, and won't remake it)
 		list                every lot, printed to the server log
 ]]
 
@@ -99,11 +99,6 @@ end
 -- Lazy: AuctionService requires this model.
 local function service(): any
 	return require(script.Parent.Parent.Parent.services.game.AuctionService)
-end
-
-function AuctionsModel:create(assetId: any, copies: any, finish: any, monolith: any): ()
-	local id, why = service().create(assetId, copies, finish, monolith, nil)
-	print(`[AuctionsModel] create: {if id then "lot " .. id else why}`)
 end
 
 function AuctionsModel:cancel(id: any): ()

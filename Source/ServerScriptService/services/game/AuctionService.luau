@@ -6,8 +6,32 @@
 	Auctions of minted UGC for RAW Points (features/points-auctions).
 
 	A lot is N copies of one item (a limited redeemable only in this
-	experience), a finishing time, and the monolith it stands on. Staff
-	create, cancel and remove lots (AuctionsModel's slash commands).
+	experience), a finishing time, and the monolith it stands on.
+
+	Drums define lots (user, 2026-12-10: a dev adds a drum in Studio for
+	each auction, and culls old ones). An auction drum (a Workspace
+	monolith tagged Monolith, Kind "Auction") with these attributes:
+	  AssetId   the item
+	  Copies    how many win (1..AuctionConfig.maxCopies)
+	  Finish    UTC, "2026-12-14T15:00" (in Studio also "+10m", "+2h",
+	            "+3d", for quick tests)
+	has its lot made by the first server to start with it (ensureDrum;
+	once, however many start together). The lot's id is a hash of the
+	drum's name and those three, so it's the same on every server, and
+	changing any of them makes a new lot. The server stamps the drum with
+	it (attribute LotId): the drum shows that lot and no other, and claims
+	are made at it. No AssetId: an empty slot. Bad attributes, or a Finish
+	that's passed before the lot was made: no lot, and a warning in the
+	log. The same drum makes separate lots in Studio, test mode and
+	production (their stores are separate).
+
+	A drum that's culled (gone from the Workspace) keeps its lot running to
+	the finish and settling (points held by bids must be paid or
+	released); CULL_AFTER after it ended, the lot comes off the list.
+	Unclaimed wins on it can't be claimed once the drum's gone.
+
+	Staff cancel and remove lots (AuctionsModel's slash commands). A
+	removed lot stays off: its drum won't remake it.
 
 	Rules (user, 2026-12-02):
 	  · bid any whole number of points up to what's available; one bid per
@@ -25,7 +49,7 @@
 	  · DataStore "Auctions" ("Auctions_Studio" in Studio, "Auctions_Test"
 	    in test mode, services/framework/TestMode):
 	      "lot_<id>"   { id, assetId, name, copies, finishAt, monolith,
-	                   createdBy, createdAt, cancelled?, result? = {
+	                   createdAt, cancelled?, removed?, result? = {
 	                   winners = { { userId, amount, at } }, settledAt } }
 	      "lots"       the ids of the lots on the list (live, ended or
 	                   cancelled, until staff remove them)
@@ -62,7 +86,6 @@
 	window's ranking costs nothing (it's the view's).
 
 	API (yield):
-		create(assetId, copies, finish, monolith, staffId?) -> (lotId?, why?)
 		cancel(lotId) -> why?        remove(lotId) -> why?
 		bid(player, lotId, amount) -> (ok, why?, minimum?)
 		    why: "closed" | "ended" | "bad amount" | "raise" (must beat your
@@ -81,12 +104,14 @@
 	cached).
 ]]
 
+local CollectionService = game:GetService("CollectionService")
 local DataStoreService = game:GetService("DataStoreService")
 local HttpService = game:GetService("HttpService")
 local MemoryStoreService = game:GetService("MemoryStoreService")
 local MessagingService = game:GetService("MessagingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local ServerScriptService = game:GetService("ServerScriptService")
 
 local PointsService = require(ServerScriptService.services.game.PointsService)
@@ -113,6 +138,7 @@ export type Lot = {
 	createdBy: number?,
 	createdAt: number,
 	cancelled: boolean?,
+	removed: boolean?, -- taken off the list by staff (its drum won't remake it)
 	result: { winners: { Winner }, settledAt: number }?,
 }
 
@@ -131,6 +157,7 @@ export type Ranking = {
 	mine: { rank: number, amount: number, beyond: number? }?,
 }
 
+local STUDIO = RunService:IsStudio()
 local MEMORY_PREFIX = TestMode.memoryPrefix
 local TOPIC = "Auctions"
 local MAX_EXPIRY = 3888000 -- MemoryStore's longest (45 days)
@@ -146,6 +173,10 @@ local SETTLE_GRACE = 5
 -- its points held for good.
 local SWEEP_AFTER = 60
 local REFRESH_INTERVAL = 60 -- seconds between re-reading the lot list
+-- An ended lot whose drum isn't in this server's Workspace (culled) comes
+-- off the list this long after it ended. Not at once: servers still on the
+-- last version of the place may still have the drum.
+local CULL_AFTER = 86400
 local RETRIES = 3
 local LEADERS = 8 -- top bids on the view (the face shows some of them)
 local RECENT = 4 -- latest bids on the view (the face's feed)
@@ -736,24 +767,52 @@ local function loadLot(lotId: string)
 	end
 end
 
+local cull: (lotIds: { string }) -> ()
+
+-- Re-reads the list, and every live lot on it (an ended or cancelled one
+-- doesn't change: read once).
 local function reloadAll()
 	local ids = readIndex()
 	local listed: { [string]: boolean } = {}
 	for _, lotId in ids do
 		listed[lotId] = true
-		loadLot(lotId)
+		local lot = lots[lotId]
+		if not lot or isLive(lot) then
+			loadLot(lotId)
+		end
 	end
 	for lotId in lots do
 		if not listed[lotId] then
 			forget(lotId)
 		end
 	end
+	-- Ended lots whose drums have been culled.
+	local drummed: { [string]: boolean } = {}
+	for _, monolith in CollectionService:GetTagged("Monolith") do
+		local lotId = monolith:GetAttribute("LotId")
+		if type(lotId) == "string" and monolith:IsDescendantOf(workspace) then
+			drummed[lotId] = true
+		end
+	end
+	local now = os.time()
+	local stale = {}
+	for lotId, lot in lots do
+		local endedAt = if lot.result then lot.result.settledAt elseif lot.cancelled then lot.finishAt else nil
+		if endedAt and not drummed[lotId] and now - endedAt >= CULL_AFTER then
+			table.insert(stale, lotId)
+		end
+	end
+	if #stale > 0 then
+		task.spawn(cull, stale)
+	end
 end
 
--- "+90m", "+2h", "+3d" from now, or "2026-12-05T18:00" UTC.
+-- "2026-12-05T18:00" UTC; in Studio also "+90m", "+2h", "+3d" from now (for
+-- quick tests: on a live server each server would read it from its own
+-- start).
 local function finishFrom(text: string): number?
 	local amount, unit = string.match(text, "^%+(%d+)([mhd])$")
-	if amount then
+	if amount and STUDIO then
 		local seconds = ({ m = 60, h = 3600, d = 86400 })[unit] :: number
 		return os.time() + tonumber(amount) :: number * seconds
 	end
@@ -767,51 +826,136 @@ local function finishFrom(text: string): number?
 	return nil
 end
 
-function AuctionService.create(assetId: any, copies: any, finish: any, monolith: any, staffId: number?): (string?, string?)
+-- ===== Drums =====
+
+type Definition = { assetId: number, copies: number, finishAt: number, finish: string }
+
+-- 32-bit FNV-1a, as 8 hex digits.
+local function hashOf(text: string): string
+	local hash = 2166136261
+	for index = 1, #text do
+		hash = bit32.bxor(hash, string.byte(text, index))
+		-- × 16777619 (2^24 + 403), mod 2^32, without losing precision
+		hash = (bit32.lshift(hash, 24) + hash * 403) % 2 ^ 32
+	end
+	return string.format("%08x", hash)
+end
+
+-- The Workspace's auction drums.
+local function drums(): { Instance }
+	local list = {}
+	for _, monolith in CollectionService:GetTagged("Monolith") do
+		if monolith:GetAttribute("Kind") == "Auction" and monolith:IsDescendantOf(workspace) then
+			table.insert(list, monolith)
+		end
+	end
+	return list
+end
+
+-- The drum's auction, from its attributes: nil (no AssetId: an empty
+-- slot), or nil and what's wrong with them.
+local function definitionOf(drum: Instance): (Definition?, string?)
+	local assetId, copies, finish = drum:GetAttribute("AssetId"), drum:GetAttribute("Copies"), drum:GetAttribute("Finish")
+	if assetId == nil then
+		return nil, nil
+	end
 	if not isWhole(assetId, 1, 2 ^ 53) then
-		return nil, "assetId must be a number"
+		return nil, "AssetId must be a whole number"
 	end
 	if not isWhole(copies, 1, AuctionConfig.maxCopies) then
-		return nil, `copies must be 1..{AuctionConfig.maxCopies}`
+		return nil, `Copies must be a whole number, 1 to {AuctionConfig.maxCopies}`
 	end
-	local finishAt = finishFrom(tostring(finish))
-	if not finishAt or finishAt <= os.time() + 60 then
-		return nil, "finish must be +90m / +2h / +3d or a UTC time like 2026-12-05T18:00, at least a minute away"
+	local finishAt = if type(finish) == "string" then finishFrom(finish) else nil
+	if not finishAt then
+		return nil, `Finish must be a UTC time like "2026-12-05T18:00"{if STUDIO then ' (or, in Studio, "+90m", "+2h", "+3d")' else ""}`
 	end
-	if type(monolith) ~= "string" or monolith == "" then
-		return nil, "monolith must be the Name of a Workspace monolith"
+	return { assetId = assetId, copies = copies, finishAt = finishAt, finish = finish :: string }, nil
+end
+
+-- A drum's lot id: the same drum with the same auction is the same lot on
+-- every server; change any of them and it's a new lot.
+local function lotIdOf(drum: Instance, definition: Definition): string
+	return "d" .. hashOf(`{drum.Name}|{definition.assetId}|{definition.copies}|{definition.finish}`)
+end
+
+-- Makes the drum's lot if there isn't one (once, however many servers
+-- start together), puts it on the list, and stamps the drum with its id
+-- (LotId), which is how the drum, its claims and the clients find it.
+local function ensureDrum(drum: Instance, listed: { [string]: boolean })
+	local definition, why = definitionOf(drum)
+	if not definition then
+		drum:SetAttribute("LotId", nil)
+		if why then
+			warn(`[AuctionService] {drum:GetFullName()} has no auction: {why}`)
+		end
+		return
 	end
-	local item = AvatarService.resolve(assetId, "Asset")
-	local lotId = string.lower(string.sub(HttpService:GenerateGUID(false), 1, 8))
-	local lot: Lot = {
-		id = lotId,
-		assetId = assetId,
-		name = if item and item.name ~= "" then item.name else `Item {assetId}`,
-		copies = copies,
-		finishAt = finishAt,
-		monolith = monolith,
-		createdBy = staffId,
-		createdAt = os.time(),
-	}
-	local ok = retry("create lot", function()
-		store:SetAsync("lot_" .. lotId, lot)
+	local lotId = lotIdOf(drum, definition)
+	drum:SetAttribute("LotId", lotId)
+	local existing = readLot(lotId)
+	if existing then
+		-- Removed by staff: stays off. Otherwise make sure it's listed (a
+		-- server that made it may have stopped before listing it).
+		if existing.removed or listed[lotId] then
+			return
+		end
+	else
+		if definition.finishAt <= os.time() + 60 then
+			warn(`[AuctionService] {drum:GetFullName()}: its Finish ({definition.finish}) has passed, so its auction wasn't made`)
+			return
+		end
+		local item = AvatarService.resolve(definition.assetId, "Asset")
+		local lot: Lot = {
+			id = lotId,
+			assetId = definition.assetId,
+			name = if item and item.name ~= "" then item.name else `Item {definition.assetId}`,
+			copies = definition.copies,
+			finishAt = definition.finishAt,
+			monolith = drum.Name,
+			createdAt = os.time(),
+		}
+		local made = false
+		local ok = retry("create lot", function()
+			store:UpdateAsync("lot_" .. lotId, function(old: any)
+				if type(old) == "table" then
+					return nil -- another server made it first
+				end
+				made = true
+				return lot
+			end)
+		end)
+		if not ok then
+			return
+		end
+		if made then
+			pcall(function()
+				live:SetAsync(lotId, lot.finishAt, expiryOf(lot))
+			end)
+			print(`[AuctionService] made {drum.Name}'s auction: lot {lotId}, {lot.name} x{lot.copies}, finishing {os.date("!%Y-%m-%d %H:%M", lot.finishAt)} UTC`)
+		end
+	end
+	retry("list lot", function()
 		store:UpdateAsync("lots", function(old: any)
 			local ids = if type(old) == "table" then old else {}
+			if table.find(ids, lotId) then
+				return nil
+			end
 			table.insert(ids, lotId)
 			return ids
 		end)
 	end)
-	if not ok then
-		return nil, "unavailable"
-	end
-	pcall(function()
-		live:SetAsync(lotId, finishAt, expiryOf(lot))
-	end)
-	lots[lotId] = lot
-	finishes[lotId] = finishAt
-	showLot(lot)
+	listed[lotId] = true
 	announce(lotId)
-	return lotId, nil
+end
+
+local function ensureDrums()
+	local listed: { [string]: boolean } = {}
+	for _, lotId in readIndex() do
+		listed[lotId] = true
+	end
+	for _, drum in drums() do
+		ensureDrum(drum, listed)
+	end
 end
 
 -- Releases every bid's hold on a lot (after settling or cancelling).
@@ -861,6 +1005,13 @@ function AuctionService.remove(lotId: string): string?
 		return "still live: cancel it first"
 	end
 	local ok = retry("remove lot", function()
+		store:UpdateAsync("lot_" .. lotId, function(old: any)
+			if type(old) ~= "table" or old.removed then
+				return nil
+			end
+			old.removed = true
+			return old
+		end)
 		store:UpdateAsync("lots", function(old: any)
 			local ids = if type(old) == "table" then old else {}
 			local index = table.find(ids, lotId)
@@ -877,6 +1028,31 @@ function AuctionService.remove(lotId: string): string?
 	forget(lotId)
 	announce(lotId, true)
 	return nil
+end
+
+-- Ended lots whose drums have gone (reloadAll): off the list, in one write
+-- to it. Not marked removed: if the drum comes back, so does its lot.
+cull = function(lotIds: { string })
+	local ok = retry("cull lots", function()
+		store:UpdateAsync("lots", function(old: any)
+			local ids = if type(old) == "table" then old else {}
+			local kept = {}
+			for _, id in ids do
+				if not table.find(lotIds, id) then
+					table.insert(kept, id)
+				end
+			end
+			return if #kept < #ids then kept else nil
+		end)
+	end)
+	if not ok then
+		return
+	end
+	for _, lotId in lotIds do
+		forget(lotId)
+		announce(lotId, true)
+	end
+	print(`[AuctionService] off the list, ended over a day ago with their drums gone: {table.concat(lotIds, ", ")}`)
 end
 
 function AuctionService.lot(lotId: string): Lot?
@@ -1258,6 +1434,7 @@ function AuctionService.init()
 		end
 	end)
 	task.spawn(function()
+		ensureDrums()
 		reloadAll()
 		local sinceRefresh = 0
 		while true do

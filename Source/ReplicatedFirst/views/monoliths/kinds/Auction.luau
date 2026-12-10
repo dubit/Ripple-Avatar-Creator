@@ -192,21 +192,12 @@ end
 
 -- ===== The lot =====
 
--- The lot on this monolith, if any, from the server's lots.
+-- The lot on this drum, if any: the one the server stamped it with
+-- (LotId, from its AssetId, Copies and Finish: AuctionService).
 local function realLot(props: any): any?
-	local best = nil
-	for _, lot in props.auctions.lots do
-		if lot.monolith ~= props.monolith.Name or lot.state == "cancelled" then
-			continue
-		end
-		if lot.state == "live" then
-			return lot
-		end
-		if not best or lot.finishAt > best.finishAt then
-			best = lot
-		end
-	end
-	return best
+	local lotId = props.monolith:GetAttribute("LotId")
+	local lot = if type(lotId) == "string" then props.auctions.lots[lotId] else nil
+	return if lot and lot.state ~= "cancelled" then lot else nil
 end
 
 -- The lot on this monolith and this player's bid on it (a Studio preview's

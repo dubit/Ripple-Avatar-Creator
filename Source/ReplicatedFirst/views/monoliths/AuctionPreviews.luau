@@ -11,9 +11,6 @@
 	reaches the server (the lot's `preview` flag); its ranking is made up
 	here too (ranking).
 
-	The row of these in Workspace.Monoliths.Previews is Auction3–Auction12:
-	previews in Studio, real auction slots on a live server.
-
 	Times run from when this module first loads, so countdowns count down;
 	"closing" loops through its final two minutes.
 

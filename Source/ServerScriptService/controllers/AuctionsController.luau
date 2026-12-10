@@ -139,11 +139,11 @@ local function ranking(player: Player, lotId: any, page: any): any
 	return answer
 end
 
--- The lot's monolith in the Workspace (tagged Monolith, named as the lot
--- says), or nil if it's gone.
-local function monolithOf(name: string): Instance?
+-- The lot's drum in the Workspace (tagged Monolith, stamped with the lot's
+-- id: AuctionService's ensureDrum), or nil if it's gone.
+local function monolithOf(lotId: string): Instance?
 	for _, monolith in CollectionService:GetTagged("Monolith") do
-		if monolith.Name == name and monolith:IsDescendantOf(workspace) then
+		if monolith:GetAttribute("LotId") == lotId and monolith:IsDescendantOf(workspace) then
 			return monolith
 		end
 	end
@@ -191,7 +191,7 @@ local function claim(player: Player, lotId: any): any
 	if not lot or not won(lot, player.UserId) then
 		return { ok = false, error = "not won" }
 	end
-	local monolith = monolithOf(lot.monolith)
+	local monolith = monolithOf(lot.id)
 	if not monolith then
 		return { ok = false, error = "gone" }
 	end
