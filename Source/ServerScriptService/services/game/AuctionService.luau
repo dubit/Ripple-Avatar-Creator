@@ -117,6 +117,14 @@ local MAX_EXPIRY = 3888000 -- MemoryStore's longest (45 days)
 local PAGE = 200 -- GetRangeAsync's most per call
 local AMOUNT_CEILING = 1e12
 local SETTLE_LOCK = 300 -- seconds a settling server holds the lot
+-- Seconds after the finish before a lot is settled. Bids are refused from
+-- the finish, but one that passed that check just before it is still
+-- holding points and writing; settling waits for it, so it's counted.
+local SETTLE_GRACE = 5
+-- Seconds after settling to release holds again: a bid slower still (its
+-- writes retried) lands after the first release, and would otherwise keep
+-- its points held for good.
+local SWEEP_AFTER = 60
 local REFRESH_INTERVAL = 60 -- seconds between re-reading the lot list
 local RETRIES = 3
 local LEADERS = 8 -- top bids on the view (the face shows some of them)
@@ -828,6 +836,7 @@ local function settle(lot: Lot)
 		return -- the lock expires; the next try finds the same winners already paid
 	end
 	releaseAll(lot, paid)
+	task.delay(SWEEP_AFTER, releaseAll, lot, paid)
 	fresh.result = result
 	lots[lot.id] = fresh
 	refreshLot(fresh)
@@ -845,9 +854,9 @@ local function checkFinished()
 			continue
 		end
 		local finish = finishes[lot.id] or lot.finishAt
-		if now >= finish then
+		if now >= finish + SETTLE_GRACE then
 			-- Re-read the live finish (another server may have moved it).
-			if now >= finishOf(lot) then
+			if now >= finishOf(lot) + SETTLE_GRACE then
 				task.spawn(settle, lot)
 			end
 		end
