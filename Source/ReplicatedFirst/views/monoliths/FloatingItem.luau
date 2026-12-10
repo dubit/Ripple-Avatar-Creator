@@ -65,6 +65,14 @@ local function FloatingItem(props: { slab: BasePart, over: BasePart?, assetId: n
 				return
 			end
 			local copy = built:Clone()
+			-- Layered clothing: a part with a WrapLayer won't resize (so
+			-- ScaleTo left it avatar-sized), and with no body to wrap onto
+			-- it does nothing here.
+			for _, wrap in copy:GetDescendants() do
+				if wrap:IsA("WrapLayer") then
+					wrap:Destroy()
+				end
+			end
 			local centre, size = copy:GetBoundingBox()
 			copy.WorldPivot = centre -- bob and sway about its middle
 			local longest = math.max(size.X, size.Y, size.Z)
