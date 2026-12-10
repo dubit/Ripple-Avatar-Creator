@@ -3,8 +3,10 @@
 --[[
 	TestModeView
 
-	In test mode (Utils/TestMode) only: a badge always on screen, bottom
-	centre, over everything else, so nobody mistakes a test server for the
+	In test mode (ServerScriptService's services/framework/TestMode) only,
+	which the server says with ReplicatedStorage's "TestMode" attribute: a
+	badge always on screen, bottom centre, over everything else, so nobody
+	mistakes a test server for the
 	real game and QA can note which server they were on:
 
 	  TEST MODE · fake purchases · server 3f9a1c · 78 RAW Points (12 held)
@@ -17,8 +19,12 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
-local TestMode = require(ReplicatedStorage:WaitForChild("Utils"):WaitForChild("TestMode"))
-if not TestMode.on then
+-- The server sets the attribute as it starts, before anyone joins; wait for
+-- the game to load so it has replicated.
+if not game:IsLoaded() then
+	game.Loaded:Wait()
+end
+if ReplicatedStorage:GetAttribute("TestMode") == nil then
 	return
 end
 

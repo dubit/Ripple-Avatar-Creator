@@ -23,7 +23,7 @@
 
 	Storage:
 	  · DataStore "Auctions" ("Auctions_Studio" in Studio, "Auctions_Test"
-	    in test mode, Utils/TestMode):
+	    in test mode, services/framework/TestMode):
 	      "lot_<id>"   { id, assetId, name, copies, finishAt, monolith,
 	                   createdBy, createdAt, cancelled?, result? = {
 	                   winners = { { userId, amount, at } }, settledAt } }
@@ -95,7 +95,7 @@ local AuctionsModel = require(ServerScriptService.models.server.AuctionsModel)
 local BidsModel = require(ServerScriptService.models.userSession.BidsModel)
 
 local AuctionConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("AuctionConfig"))
-local TestMode = require(ReplicatedStorage:WaitForChild("Utils"):WaitForChild("TestMode"))
+local TestMode = require(game:GetService("ServerScriptService").services.framework.TestMode)
 
 local UserService = game:GetService("UserService")
 

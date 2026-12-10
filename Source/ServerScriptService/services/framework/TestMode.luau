@@ -1,7 +1,7 @@
 --!strict
 
 --[[
-	TestMode
+	TestMode (server)
 
 	QA's long-running test of the points economy (user, 2026-12-10). On:
 	  · purchases are fake: no Roblox prompt, every item counts as bought
@@ -12,14 +12,18 @@
 	  · points and auctions use their own stores ("Points_Test",
 	    "Auctions_Test", MemoryStore prefix "Test_"), so the test's ledger
 	    never mixes with real ones, and turning it off leaves them clean
+	  · every analytics event carries test_mode = true (AnalyticsService)
+	  · /pointsmodel ledger prints a player's whole ledger (PointsModel)
 	  · every screen shows a TEST MODE badge with the server's id
 	    (TestModeView)
 
-	It's asked for by ReplicatedStorage.Config.TestModeConfig.enabled, and
-	only takes effect in a place listed in TEST_PLACES. The list is code, not
-	config, so a place file published to production with the flag on stays
-	off there (and says so in the log). Studio counts as its place (Studio
-	runs keep their own "_Studio" stores either way).
+	It runs in the places ServerScriptService.Config.TestModeConfig.places
+	lists by place id, and nowhere else, so the same config published to
+	production does nothing there. The config is server-only: clients learn
+	only whether it's on, from ReplicatedStorage's "TestMode" attribute (the
+	place's name, set here; absent when off), which is just for the badge.
+	Studio counts as its place (Studio runs keep their own "_Studio" stores
+	either way).
 
 	  TestMode.on          boolean
 	  TestMode.place       the test place's name when on, else nil
@@ -29,24 +33,19 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local ServerScriptService = game:GetService("ServerScriptService")
 
-local TestModeConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("TestModeConfig"))
-
--- Places test mode may run in.
-local TEST_PLACES: { [number]: string } = {
-	[99434926596580] = "EDGE Ripple Avatar Creator",
-}
+local TestModeConfig = require(ServerScriptService:WaitForChild("Config"):WaitForChild("TestModeConfig"))
 
 local STUDIO = RunService:IsStudio()
 
 local TestMode = {}
 
-TestMode.place = if TestModeConfig.enabled then TEST_PLACES[game.PlaceId] else nil
+TestMode.place = TestModeConfig.places[game.PlaceId]
 TestMode.on = TestMode.place ~= nil
 
-if TestModeConfig.enabled and not TestMode.on then
-	warn(`[TestMode] TestModeConfig.enabled is set, but place {game.PlaceId} isn't a test place: test mode is OFF`)
-elseif TestMode.on and RunService:IsServer() then
+if TestMode.on then
+	ReplicatedStorage:SetAttribute("TestMode", TestMode.place)
 	print(`[TestMode] ON in {TestMode.place}: purchases and claims are fake; points and auctions use the test stores`)
 end
 

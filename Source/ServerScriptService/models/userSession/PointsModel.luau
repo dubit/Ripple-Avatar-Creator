@@ -22,6 +22,12 @@
 		/pointsmodel adjust <userId> <amount> <reason…>
 	gives (positive) or takes (negative, up to their available points) a
 	player's points, as a "staff" ledger entry with the reason and who did it.
+
+	In test mode only (services/framework/TestMode), also:
+		/pointsmodel ledger [userId]
+	prints a player's whole ledger (yours with no userId) to the server log,
+	oldest first, then their holds, totals and balance, and whether the
+	entries add up to the balance: the record to check QA's notes against.
 ]]
 
 local AbstractModel = require(script.Parent.Parent.AbstractModel)
@@ -125,6 +131,60 @@ function PointsModel:adjust(userId: any, amount: any, ...: any): ()
 		ok, why = PointsService.debit(userId, "staff", -amount, entryId, ref)
 	end
 	print(`[PointsModel] adjust {userId} by {amount} ({reason}): {if ok then "done" else why}`)
+end
+
+-- Staff, test mode only: /pointsmodel ledger [userId] (see the header).
+function PointsModel:ledger(userId: any): ()
+	-- Lazy, as in adjust.
+	local ServerScriptService = game:GetService("ServerScriptService")
+	local TestMode = require(ServerScriptService.services.framework.TestMode)
+	if not TestMode.on then
+		warn("[PointsModel] ledger is for test mode only")
+		return
+	end
+	local id = if userId == nil then tonumber(self.ownerId) else userId
+	if type(id) ~= "number" then
+		warn("[PointsModel] usage: /pointsmodel ledger [userId]")
+		return
+	end
+	local PointsService = require(script.Parent.Parent.Parent.services.game.PointsService)
+	local record = PointsService.read(id)
+	if not record then
+		warn(`[PointsModel] ledger {id}: couldn't read their points`)
+		return
+	end
+	-- Every entry, oldest first: page 1 is the oldest, `recent` the newest.
+	local entries = {}
+	for page = 1, record.pages do
+		local list = PointsService.history(id, page)
+		if not list then
+			warn(`[PointsModel] ledger {id}: couldn't read page {page}`)
+			return
+		end
+		for index = #list, 1, -1 do
+			table.insert(entries, list[index])
+		end
+	end
+	for index = #record.recent, 1, -1 do
+		table.insert(entries, record.recent[index])
+	end
+	local lines = { `[PointsModel] ledger for {id}: {#entries} entries (times UTC)` }
+	local sum = 0
+	for _, entry in entries do
+		sum += entry.amount
+		table.insert(lines, `  {os.date("!%Y-%m-%d %H:%M:%S", entry.at)}  {entry.source}  {if entry.amount > 0 then "+" else ""}{entry.amount}  → {entry.balance}  {entry.ref or ""}  [{entry.id}]`)
+	end
+	local held = 0
+	for holdId, amount in record.holds do
+		held += amount
+		table.insert(lines, `  held: {amount} for {holdId}`)
+	end
+	for source, total in record.totals do
+		table.insert(lines, `  total {source}: {total}`)
+	end
+	table.insert(lines, `  balance {record.balance}, held {held}, available {record.balance - held}`)
+	table.insert(lines, `  entries add up to {sum}: {if sum == record.balance then "matches the balance" else "DOES NOT MATCH the balance"}`)
+	print(table.concat(lines, "\n"))
 end
 
 return PointsModel

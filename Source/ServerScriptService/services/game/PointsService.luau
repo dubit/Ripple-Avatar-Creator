@@ -58,7 +58,7 @@ local ServerScriptService = game:GetService("ServerScriptService")
 
 local PointsModel = require(ServerScriptService.models.userSession.PointsModel)
 local PointsConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("PointsConfig"))
-local TestMode = require(ReplicatedStorage:WaitForChild("Utils"):WaitForChild("TestMode"))
+local TestMode = require(game:GetService("ServerScriptService").services.framework.TestMode)
 
 local PointsService = {}
 

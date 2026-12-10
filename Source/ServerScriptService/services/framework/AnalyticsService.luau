@@ -27,6 +27,7 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local LaunchData = require(ReplicatedStorage:WaitForChild("Utils"):WaitForChild("LaunchData"))
+local TestMode = require(game:GetService("ServerScriptService").services.framework.TestMode)
 
 local AnalyticsService = {}
 
@@ -285,6 +286,11 @@ local function queueEvent(player: Player, eventName: string, params: { [string]:
 	eventParams.timestamp = timestampMs
 	eventParams.place_version = PLACE_VERSION
 	eventParams.place_id = PLACE_ID
+	-- Test mode (services/framework/TestMode): every event, so QA's play (fake purchases
+	-- and claims among it) can be left out of real figures.
+	if TestMode.on then
+		eventParams.test_mode = true
+	end
 
 	-- Always-stamp dimensions (experiment cohorts): resolved for every event
 	-- except genuinely aggregate ones (see ALWAYS_STAMP_EXCLUDED_EVENTS). Fetchers

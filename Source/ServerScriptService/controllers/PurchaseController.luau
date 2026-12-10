@@ -40,10 +40,10 @@
 	when the prompt opened (Roblox's price, looked up by the server, never
 	the client's), once per item per player ("purchase:<key>").
 
-	Test mode (Utils/TestMode): no prompt. Every item asked for that isn't
+	Test mode (services/framework/TestMode): no prompt. Every item asked for that isn't
 	owned counts as bought for the session (like Studio's) and earns its
-	points, and the purchase ends "done" with TEST_REASON. Its analytics
-	carry test = true.
+	points, and the purchase ends "done" with TEST_REASON. (Analytics carry
+	test_mode = true, as every event does in test mode.)
 
 	Analytics: purchase_prompted, purchase_completed (item ids, Robux spent as
 	the client reported it, store_code), purchase_cancelled (with the reason).
@@ -66,7 +66,7 @@ local PointsService = require(ServerScriptService.services.game.PointsService)
 local Network = require(ReplicatedStorage.Network)
 
 local PointsConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("PointsConfig"))
-local TestMode = require(ReplicatedStorage:WaitForChild("Utils"):WaitForChild("TestMode"))
+local TestMode = require(game:GetService("ServerScriptService").services.framework.TestMode)
 
 local PurchaseController = {}
 PurchaseController.__index = PurchaseController
@@ -195,7 +195,6 @@ local function fakeBuy(player: Player, model: any, id: number, items: { Ownershi
 		item_ids = idList(keys),
 		item_count = #keys,
 		store_code = store,
-		test = true,
 	})
 end
 

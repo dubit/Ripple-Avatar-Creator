@@ -32,7 +32,7 @@
 	    error: "not won" | "not here" | "gone" | "busy" | "try again" |
 	    "sold out" | "claimed"
 
-	Test mode (Utils/TestMode): once it's won, here and not yet claimed,
+	Test mode (services/framework/TestMode): once it's won, here and not yet claimed,
 	the claim is recorded with no Roblox prompt -> { ok = true, test = true }
 	(a lot's item may be a public one on sale: a real prompt would charge
 	real Robux).
@@ -60,7 +60,7 @@ local BidsModel = require(script.Parent.Parent.models.userSession.BidsModel)
 local Bolt = require(ReplicatedStorage.Bolt)
 
 local AuctionConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("AuctionConfig"))
-local TestMode = require(ReplicatedStorage:WaitForChild("Utils"):WaitForChild("TestMode"))
+local TestMode = require(game:GetService("ServerScriptService").services.framework.TestMode)
 
 local AuctionsController = {}
 AuctionsController.__index = AuctionsController
@@ -207,7 +207,7 @@ local function claim(player: Player, lotId: any): any
 	end
 	if TestMode.on then
 		markClaimed(player, lotId)
-		track(player, "item_claimed", { lot_id = lotId, asset_id = lot.assetId, test = true })
+		track(player, "item_claimed", { lot_id = lotId, asset_id = lot.assetId })
 		return { ok = true, test = true }
 	end
 
