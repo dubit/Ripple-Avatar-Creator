@@ -22,7 +22,8 @@
 	    snipeExtend after it
 
 	Storage:
-	  · DataStore "Auctions" ("Auctions_Studio" in Studio):
+	  · DataStore "Auctions" ("Auctions_Studio" in Studio, "Auctions_Test"
+	    in test mode, Utils/TestMode):
 	      "lot_<id>"   { id, assetId, name, copies, finishAt, monolith,
 	                   createdBy, createdAt, cancelled?, result? = {
 	                   winners = { { userId, amount, at } }, settledAt } }
@@ -31,7 +32,7 @@
 	      "claim_<id>_<userId>"   { state = "prompted" | "claimed", at }
 	    Bidding never touches it: a lot's record is written when it's
 	    created, cancelled and settled.
-	  · MemoryStore (prefixed "Studio_" in Studio):
+	  · MemoryStore (prefixed "Studio_" in Studio, "Test_" in test mode):
 	      sorted map "Bids_<id>"   key userId, value { amount, at (ms) },
 	                   sorted highest amount first, then earliest
 	      hash map "AuctionLive"   "<id>" -> the finish (anti-sniping moves
@@ -86,7 +87,6 @@ local MemoryStoreService = game:GetService("MemoryStoreService")
 local MessagingService = game:GetService("MessagingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
 local ServerScriptService = game:GetService("ServerScriptService")
 
 local PointsService = require(ServerScriptService.services.game.PointsService)
@@ -95,6 +95,7 @@ local AuctionsModel = require(ServerScriptService.models.server.AuctionsModel)
 local BidsModel = require(ServerScriptService.models.userSession.BidsModel)
 
 local AuctionConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("AuctionConfig"))
+local TestMode = require(ReplicatedStorage:WaitForChild("Utils"):WaitForChild("TestMode"))
 
 local UserService = game:GetService("UserService")
 
@@ -130,8 +131,7 @@ export type Ranking = {
 	mine: { rank: number, amount: number, beyond: number? }?,
 }
 
-local STUDIO = RunService:IsStudio()
-local MEMORY_PREFIX = if STUDIO then "Studio_" else ""
+local MEMORY_PREFIX = TestMode.memoryPrefix
 local TOPIC = "Auctions"
 local MAX_EXPIRY = 3888000 -- MemoryStore's longest (45 days)
 local PAGE = 200 -- GetRangeAsync's most per call
@@ -162,7 +162,7 @@ local KEEP_BUDGET = 10000 -- bid reads a minute a keeper may spend on a lot
 local RANK_EXTRA = 100 -- bids beyond the winners the view ranks
 local RANKING_MAX = 600 -- the most the view ranks (about 12 kB of 32)
 
-local store = DataStoreService:GetDataStore(if STUDIO then "Auctions_Studio" else "Auctions")
+local store = DataStoreService:GetDataStore(TestMode.storeName("Auctions"))
 local live = MemoryStoreService:GetHashMap(MEMORY_PREFIX .. "AuctionLive")
 
 local lots: { [string]: Lot } = {}

@@ -40,6 +40,11 @@
 	when the prompt opened (Roblox's price, looked up by the server, never
 	the client's), once per item per player ("purchase:<key>").
 
+	Test mode (Utils/TestMode): no prompt. Every item asked for that isn't
+	owned counts as bought for the session (like Studio's) and earns its
+	points, and the purchase ends "done" with TEST_REASON. Its analytics
+	carry test = true.
+
 	Analytics: purchase_prompted, purchase_completed (item ids, Robux spent as
 	the client reported it, store_code), purchase_cancelled (with the reason).
 ]]
@@ -61,6 +66,7 @@ local PointsService = require(ServerScriptService.services.game.PointsService)
 local Network = require(ReplicatedStorage.Network)
 
 local PointsConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("PointsConfig"))
+local TestMode = require(ReplicatedStorage:WaitForChild("Utils"):WaitForChild("TestMode"))
 
 local PurchaseController = {}
 PurchaseController.__index = PurchaseController
@@ -88,6 +94,7 @@ local REASONS: { [string]: string } = {
 	InsufficientMembership = "It needs Premium",
 }
 local GENERIC_FAILURE = "Roblox couldn't complete the purchase"
+local TEST_REASON = "Test purchase: nothing was charged"
 
 local recentChecks: { [Player]: { number } } = {}
 -- Players whose Buy or Finished is mid-way (both wait on Roblox lookups).
@@ -148,6 +155,50 @@ local function refsOf(raw: any, limit: number): { OwnershipService.Ref }
 	return refs
 end
 
+-- RAW Points for the items bought (see the header).
+local function creditPurchase(player: Player, items: { OwnershipModel.PendingItem }, bought: { string })
+	local perRobux = PointsConfig.sources.purchase and PointsConfig.sources.purchase.perRobux or 0
+	for _, item in items do
+		if not table.find(bought, item.key) then
+			continue
+		end
+		local points = math.floor((item.price or 0) * perRobux)
+		if points <= 0 then
+			continue -- free, or no price from Roblox
+		end
+		local ok, why = PointsService.credit(player.UserId, "purchase", points, "purchase:" .. item.key, item.key)
+		if not ok then
+			warn(`[PurchaseController] RAW Points for {item.key} not credited to {player.Name}: {why}`)
+		end
+	end
+end
+
+-- Test mode's purchase: everything counts as bought (see the header).
+local function fakeBuy(player: Player, model: any, id: number, items: { OwnershipModel.PendingItem })
+	local store = model._pending and model._pending.store
+	local tested: { [string]: boolean } = {}
+	local keys = {}
+	local refs = {}
+	for _, item in items do
+		tested[item.key] = true
+		table.insert(keys, item.key)
+		table.insert(refs, { targetId = item.targetId, kind = item.kind })
+	end
+	model:record(tested)
+	local basket = BasketModel.get(tostring(player.UserId))
+	if basket then
+		basket:take(refs)
+	end
+	model:finishPurchase(id, "done", TEST_REASON, keys)
+	creditPurchase(player, items, keys)
+	track(player, "purchase_completed", {
+		item_ids = idList(keys),
+		item_count = #keys,
+		store_code = store,
+		test = true,
+	})
+end
+
 local function buy(player: Player, model: any, raw: any)
 	if type(raw) ~= "table" or type(raw.id) ~= "number" or raw.id % 1 ~= 0 then
 		return
@@ -198,6 +249,10 @@ local function buy(player: Player, model: any, raw: any)
 	if store and StoresService.isListed(record) and record.ownerId ~= player.UserId then
 		model._pending.store = store
 	end
+	if TestMode.on then
+		fakeBuy(player, model, id, items)
+		return
+	end
 	local ok, err = pcall(function()
 		MarketplaceService:PromptBulkPurchase(player, lineItems, {})
 	end)
@@ -211,24 +266,6 @@ local function buy(player: Player, model: any, raw: any)
 		table.insert(keys, item.key)
 	end
 	track(player, "purchase_prompted", { item_ids = idList(keys), item_count = #keys, store_code = model._pending.store })
-end
-
--- RAW Points for the items bought (see the header).
-local function creditPurchase(player: Player, items: { OwnershipModel.PendingItem }, bought: { string })
-	local perRobux = PointsConfig.sources.purchase and PointsConfig.sources.purchase.perRobux or 0
-	for _, item in items do
-		if not table.find(bought, item.key) then
-			continue
-		end
-		local points = math.floor((item.price or 0) * perRobux)
-		if points <= 0 then
-			continue -- free, or no price from Roblox
-		end
-		local ok, why = PointsService.credit(player.UserId, "purchase", points, "purchase:" .. item.key, item.key)
-		if not ok then
-			warn(`[PurchaseController] RAW Points for {item.key} not credited to {player.Name}: {why}`)
-		end
-	end
 end
 
 local function finished(player: Player, model: any, raw: any)

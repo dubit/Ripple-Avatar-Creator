@@ -54,11 +54,11 @@ local DataStoreService = game:GetService("DataStoreService")
 local MessagingService = game:GetService("MessagingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
 local ServerScriptService = game:GetService("ServerScriptService")
 
 local PointsModel = require(ServerScriptService.models.userSession.PointsModel)
 local PointsConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("PointsConfig"))
+local TestMode = require(ReplicatedStorage:WaitForChild("Utils"):WaitForChild("TestMode"))
 
 local PointsService = {}
 
@@ -74,7 +74,7 @@ export type Record = {
 	applied: { [string]: boolean },
 }
 
-local STORE = if RunService:IsStudio() then "Points_Studio" else "Points"
+local STORE = TestMode.storeName("Points") -- "Points_Studio" in Studio, "Points_Test" in test mode
 local TOPIC = "Points"
 local RETRIES = 3
 

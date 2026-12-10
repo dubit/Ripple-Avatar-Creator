@@ -32,6 +32,11 @@
 	    error: "not won" | "not here" | "gone" | "busy" | "try again" |
 	    "sold out" | "claimed"
 
+	Test mode (Utils/TestMode): once it's won, here and not yet claimed,
+	the claim is recorded with no Roblox prompt -> { ok = true, test = true }
+	(a lot's item may be a public one on sale: a real prompt would charge
+	real Robux).
+
 	Roblox's PromptPurchaseFinished marks the claim done (in Studio, where
 	nothing is granted, a reported purchase counts). A lot's item bought
 	with no prompt of ours is tracked as item_possible_leak: free limiteds
@@ -55,6 +60,7 @@ local BidsModel = require(script.Parent.Parent.models.userSession.BidsModel)
 local Bolt = require(ReplicatedStorage.Bolt)
 
 local AuctionConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("AuctionConfig"))
+local TestMode = require(ReplicatedStorage:WaitForChild("Utils"):WaitForChild("TestMode"))
 
 local AuctionsController = {}
 AuctionsController.__index = AuctionsController
@@ -198,6 +204,11 @@ local function claim(player: Player, lotId: any): any
 	end
 	if AuctionService.claimState(lotId, player.UserId) == "claimed" then
 		return { ok = false, error = "claimed" }
+	end
+	if TestMode.on then
+		markClaimed(player, lotId)
+		track(player, "item_claimed", { lot_id = lotId, asset_id = lot.assetId, test = true })
+		return { ok = true, test = true }
 	end
 
 	-- Fresh checks; each yields, so the player may have left or walked off.

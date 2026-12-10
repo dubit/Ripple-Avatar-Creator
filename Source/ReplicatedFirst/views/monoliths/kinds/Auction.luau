@@ -784,7 +784,10 @@ local function ClaimPanel(props: any)
 			end)
 			setBusy(false)
 			if ok and type(answer) == "table" and answer.ok then
-				setMessage(if answer.owned then "You already own it: it's yours." else "Confirm in Roblox's prompt to add it to your inventory.")
+				setMessage(if answer.test
+					then "Test claim recorded. Nothing was added to your inventory."
+					elseif answer.owned then "You already own it: it's yours."
+					else "Confirm in Roblox's prompt to add it to your inventory.")
 			else
 				Sounds.play("error")
 				local why = if ok and type(answer) == "table" then answer.error else "try again"
