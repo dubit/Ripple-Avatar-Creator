@@ -16,6 +16,8 @@
 	  text   { x, y, w, h, text, size, weight, color, align?, transparency? }
 	         one line, vertically centred in its box
 	  head   { x, y, size, userId }   a player's round headshot
+	  image  { x, y, w, h, image, radius }   a picture (an item's thumbnail),
+	         corners rounded by radius px
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -53,7 +55,8 @@ export type Text = {
 	transparency: number?,
 }
 export type Head = { kind: "head", x: number, y: number, size: number, userId: number }
-export type Shape = Box | Text | Head
+export type Image = { kind: "image", x: number, y: number, w: number, h: number, image: string, radius: number }
+export type Shape = Box | Text | Head | Image
 
 local FaceShapes = {}
 
@@ -100,6 +103,17 @@ function FaceShapes.FlatFace(props: { shapes: { Shape } })
 				TextTransparency = text.transparency or 0,
 				TextXAlignment = ALIGN[text.align or "left"],
 				ZIndex = index,
+			})
+		elseif shape.kind == "image" then
+			local image = shape :: Image
+			children[key] = e("ImageLabel", {
+				Position = UDim2.fromOffset(image.x, image.y),
+				Size = UDim2.fromOffset(image.w, image.h),
+				BackgroundTransparency = 1,
+				Image = image.image,
+				ZIndex = index,
+			}, {
+				Corner = e("UICorner", { CornerRadius = UDim.new(0, image.radius) }),
 			})
 		else
 			local head = shape :: Head

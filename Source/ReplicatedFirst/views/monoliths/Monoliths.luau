@@ -42,9 +42,16 @@
 	  boards(props) -> { { Shape } }?   the face as boards of FaceShapes
 	                               (instead of face): wrapped round the
 	                               cylinder Base of a monolith with a
-	                               CurvedFace attribute, four round it
+	                               CurvedFace attribute, `slots` round it
 	                               (CurvedFace; spike), else the first drawn
 	                               as ordinary UI
+	  slots: number?               how many sides a drum has (default 4),
+	                               cycling through the boards
+	  sides(props) -> { { text, run } | false }?   on a drum, a prompt per
+	                               board (instead of prompt), on every side
+	                               showing that board; only the side
+	                               nearest the player shows its prompt, and
+	                               it turns with the drum
 	  spin: number?                degrees a second the Base turns, steadily
 	                               (the face turns with it; the prompt stays)
 	  face(props) -> element       the face's body (MonolithFace adds the
@@ -52,10 +59,12 @@
 	  title(props) -> string       "Sean's points"
 	  prompt(props) -> { text, run }?   what the prompt says and does (nil:
 	                               no prompt); run gets props and may call
-	                               props.openWindow()
+	                               props.openWindow(tab?) (tab: which part
+	                               of the window to show, as windowTab)
 	  window(props) -> element?    the window's content, if it has one
 	props: { monolith, slab, userId, name, points, auctions, bids, now,
-	         openWindow, closeWindow, windowOpen }
+	         openWindow, closeWindow, windowOpen, windowTab, windowOpened }
+	(windowOpened counts openings, so a window can go to windowTab each time)
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -75,6 +84,7 @@ local MonolithFace = require(script.Parent:WaitForChild("MonolithFace"))
 local MonolithWindow = require(script.Parent:WaitForChild("MonolithWindow"))
 local FaceShapes = require(script.Parent:WaitForChild("FaceShapes"))
 local CurvedFace = require(script.Parent:WaitForChild("CurvedFace"))
+local Drum = require(script.Parent:WaitForChild("Drum"))
 
 local kindsFolder = script.Parent:WaitForChild("kinds")
 
@@ -263,6 +273,110 @@ local function Prompt(props: { slab: BasePart, height: number?, text: string?, o
 	return nil
 end
 
+-- A prompt on every side of a drum, each saying what its side's board's
+-- prompt says (sides: per board; slot s shows board (s - 1) % #sides + 1).
+-- They turn with the drum; only the side most toward the player shows its
+-- prompt. `height` is studs over the drum's centre. Walking away (out of
+-- prompt range of the drum) calls onAway; the side changing doesn't.
+local SIDE_LIFT = 0.5 -- studs off the drum
+
+local function SidePrompts(props: {
+	drum: BasePart,
+	slots: number,
+	height: number,
+	sides: { string | false },
+	object: string,
+	onTrigger: (board: number) -> (),
+	onAway: () -> (),
+})
+	local latest = React.useRef(props)
+	latest.current = props
+
+	React.useEffect(function()
+		local drum = props.drum
+		local slots = props.slots
+		local radius = math.min(drum.Size.Y, drum.Size.Z) / 2
+		local prompts: { ProximityPrompt } = {}
+		local connections: { RBXScriptConnection } = {}
+		local spots: { Attachment } = {}
+		local function boardOf(slot: number): number
+			return (slot - 1) % math.max(1, #latest.current.sides) + 1
+		end
+		for slot = 1, slots do
+			local spot = Instance.new("Attachment")
+			spot.Name = `SidePrompt{slot}`
+			local world = Drum.slotFrame(drum, slot, slots) * CFrame.new(0, props.height, -(radius + SIDE_LIFT))
+			spot.CFrame = drum.CFrame:ToObjectSpace(world)
+			spot.Parent = drum
+			local prompt = Instance.new("ProximityPrompt")
+			prompt.Name = "MonolithPrompt"
+			prompt.MaxActivationDistance = PROMPT_DISTANCE
+			prompt.RequiresLineOfSight = false
+			prompt.HoldDuration = 0
+			prompt.Enabled = false
+			table.insert(
+				connections,
+				prompt.Triggered:Connect(function()
+					latest.current.onTrigger(boardOf(slot))
+				end)
+			)
+			prompt.Parent = spot
+			prompts[slot] = prompt
+			spots[slot] = spot
+		end
+		local near = false
+		table.insert(
+			connections,
+			RunService.RenderStepped:Connect(function()
+				local character = Players.LocalPlayer.Character
+				local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if not root then
+					return
+				end
+				local flat = (root.Position - drum.Position) * Vector3.new(1, 0, 1)
+				local isNear = flat.Magnitude <= PROMPT_DISTANCE + radius
+				if near and not isNear then
+					latest.current.onAway()
+				end
+				near = isNear
+				-- The side most toward the player.
+				local best, bestDot = 0, -math.huge
+				if flat.Magnitude > 1e-3 then
+					for slot = 1, slots do
+						local dot = Drum.slotFrame(drum, slot, slots).LookVector:Dot(flat.Unit)
+						if dot > bestDot then
+							best, bestDot = slot, dot
+						end
+					end
+				end
+				local text = if best > 0 then latest.current.sides[boardOf(best)] else false
+				for slot, prompt in prompts do
+					local on = slot == best and text ~= false
+					if on and prompt.ActionText ~= text then
+						prompt.ActionText = text :: string
+					end
+					if on and prompt.ObjectText ~= latest.current.object then
+						prompt.ObjectText = latest.current.object
+					end
+					if prompt.Enabled ~= on then
+						prompt.Enabled = on
+					end
+				end
+			end)
+		)
+		return function()
+			for _, connection in connections do
+				connection:Disconnect()
+			end
+			for _, spot in spots do
+				spot:Destroy()
+			end
+		end
+	end, { props.drum, props.slots, props.height } :: { any })
+
+	return nil
+end
+
 local function Monoliths()
 	local monoliths = useMonoliths()
 	local now = useNow()
@@ -270,6 +384,8 @@ local function Monoliths()
 	local auctions = useBoltState(Network.State.Auctions, DEFAULT_AUCTIONS :: any)
 	local bids = useBoltState(Network.State.Bids, DEFAULT_BIDS :: any)
 	local open, setOpen = React.useState(nil :: Model?)
+	local tab, setTab = React.useState(nil :: string?)
+	local opened, setOpened = React.useState(0)
 
 	local player = Players.LocalPlayer
 	local folder = React.useMemo(function()
@@ -303,8 +419,14 @@ local function Monoliths()
 			bids = (bids :: any).bids or {},
 			now = now,
 			windowOpen = open == monolith,
-			openWindow = function()
+			windowTab = tab,
+			windowOpened = opened,
+			openWindow = function(which: string?)
 				setOpen(monolith)
+				setTab(which)
+				setOpened(function(count: number)
+					return count + 1
+				end)
 			end,
 			closeWindow = function()
 				setOpen(function(current: Model?)
@@ -351,7 +473,31 @@ local function Monoliths()
 				height = slab.Size.Y * PIXELS_PER_STUD,
 				top = (drumTop - slabTop) * PIXELS_PER_STUD,
 				pixelsPerStud = PIXELS_PER_STUD,
+				slots = kind.slots,
 			})
+			if kind.sides then
+				local sides = kind.sides(props)
+				local texts = {}
+				for index, side in sides do
+					texts[index] = if side then side.text else false
+				end
+				-- Under the boards: promptHeight from the slab's bottom.
+				local height = slab.Position.Y - slab.Size.Y / 2 + (kind.promptHeight or PROMPT_HEIGHT) - drum.Position.Y
+				prompts[key] = e(SidePrompts, {
+					drum = drum,
+					slots = kind.slots or 4,
+					height = height,
+					sides = texts,
+					object = kind.title(props),
+					onTrigger = function(board: number)
+						local side = sides[board]
+						if side then
+							side.run(props)
+						end
+					end,
+					onAway = props.closeWindow,
+				})
+			end
 			if kind.spin then
 				extras[key .. "/Spin"] = e(Spinner, { base = drum, degreesPerSecond = kind.spin })
 			end
@@ -373,8 +519,8 @@ local function Monoliths()
 		if kind.above then
 			faces[key .. "/Above"] = kind.above(props)
 		end
-		local prompt = kind.prompt(props)
-		prompts[key] = e(Prompt, {
+		local prompt = if prompts[key] then nil else kind.prompt(props)
+		prompts[key] = prompts[key] or e(Prompt, {
 			slab = slab,
 			height = kind.promptHeight,
 			text = prompt and prompt.text or nil,

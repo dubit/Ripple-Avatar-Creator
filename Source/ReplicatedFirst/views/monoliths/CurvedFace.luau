@@ -3,9 +3,10 @@
 --[[
 	CurvedFace (spike, 2026-12-09; renders nothing in the React tree)
 
-	Boards (FaceShapes lists) wrapped round a cylinder with no seams, four
-	of them round the drum (slots 1-4 at 90 degree steps, cycling through
-	the boards: two boards go 1, 2, 1, 2).
+	Boards (FaceShapes lists) wrapped round a cylinder with no seams, in
+	`slots` evenly spaced slots round the drum (default 4: 90 degrees
+	apart), cycling through the boards (two boards in four slots go 1, 2,
+	1, 2; three in three, one each).
 
 	A SurfaceGui can't bend (Roblox draws it flat), but a decal on a
 	cylinder's side does: a side face covers 90 degrees of the drum, mapped
@@ -26,13 +27,14 @@
 	drum must be an upright cylinder (its height is its X). A board is
 	`width` x `height` face pixels at pixelsPerStud; its top is `top` px
 	below the drum's top; it must fit 90 degrees (width / pixelsPerStud <=
-	the quarter arc).
+	the quarter arc). Slots are placed by Drum (so Monoliths' prompts can
+	follow them too).
 
 	Needs EditableImage: in a published game, Experience Settings ⟩
 	Security ⟩ Allow Mesh / Image APIs. If it can't make one, it says so
 	(warn) and draws nothing.
 
-	Props: drum, boards, width, height, top, pixelsPerStud
+	Props: drum, boards, width, height, top, pixelsPerStud, slots?
 ]]
 
 local Players = game:GetService("Players")
@@ -46,12 +48,17 @@ local React = require(ReplicatedStorage:WaitForChild("Packages"):WaitForChild("R
 local views = script.Parent.Parent
 local Tokens = require(views:WaitForChild("Tokens"))
 local FaceShapes = require(script.Parent:WaitForChild("FaceShapes"))
+local Drum = require(script.Parent:WaitForChild("Drum"))
 
 type Shape = FaceShapes.Shape
 
 local IMAGE = Vector2.new(448, 512) -- X: down the drum; Y: across one slot's 90 degrees
-local SLOTS = 4
-local SHELL_LIFT = 0.02 -- studs: the shells off the drum
+local SLOTS = 4 -- by default
+-- Studs: the shells off the drum. A cylinder is faceted, and a shell
+-- turned other than a quarter (three slots: 120 degrees) has its facets
+-- out of step with the drum's, whose corners then poke through in stripes
+-- unless the shell clears them (r(1 - cos(half a facet)): ~0.06 here).
+local SHELL_LIFT = 0.1
 local LIFT = 0.04 -- studs: words and faces off the drum
 local WORD_PAD = 4 -- px of clear space round each chunk's part
 -- Most letters on one flat part. Splitting words keeps long ones on the
@@ -68,6 +75,7 @@ type Props = {
 	height: number,
 	top: number,
 	pixelsPerStud: number,
+	slots: number?,
 }
 
 -- ===== Painting the boxes =====
@@ -233,7 +241,8 @@ type Piece = {
 	h: number,
 	lift: number,
 	text: any?,
-	userId: number?,
+	image: string?,
+	radius: number?, -- px corners; nil: round (a face)
 }
 
 local function piecesOf(shapes: { Shape }): { Piece }
@@ -291,14 +300,25 @@ local function piecesOf(shapes: { Shape }): { Piece }
 				w = head.size,
 				h = head.size,
 				lift = LIFT + heads * 0.004, -- overlapping faces mustn't fight
-				userId = head.userId,
+				image = FaceShapes.headImage(head.userId),
+			})
+		elseif shape.kind == "image" then
+			local image = shape :: FaceShapes.Image
+			table.insert(pieces, {
+				cx = image.x + image.w / 2,
+				cy = image.y + image.h / 2,
+				w = image.w,
+				h = image.h,
+				lift = LIFT,
+				image = image.image,
+				radius = image.radius,
 			})
 		end
 	end
 	return pieces
 end
 
-type Made = { part: BasePart, gui: SurfaceGui, label: TextLabel, image: ImageLabel }
+type Made = { part: BasePart, gui: SurfaceGui, label: TextLabel, image: ImageLabel, corner: UICorner }
 
 local function make(folder: Instance, guis: Instance): Made
 	local part = Instance.new("Part")
@@ -327,7 +347,7 @@ local function make(folder: Instance, guis: Instance): Made
 	corner.Parent = image
 	image.Parent = gui
 	gui.Parent = guis
-	return { part = part, gui = gui, label = label, image = image }
+	return { part = part, gui = gui, label = label, image = image, corner = corner }
 end
 
 local function dress(made: Made, piece: Piece, pixelsPerStud: number)
@@ -335,7 +355,7 @@ local function dress(made: Made, piece: Piece, pixelsPerStud: number)
 	made.gui.CanvasSize = Vector2.new(math.ceil(piece.w), math.ceil(piece.h))
 	local text = piece.text
 	made.label.Visible = text ~= nil
-	made.image.Visible = piece.userId ~= nil
+	made.image.Visible = piece.image ~= nil
 	if text then
 		made.label.Text = text.word
 		made.label.TextSize = text.size
@@ -343,8 +363,11 @@ local function dress(made: Made, piece: Piece, pixelsPerStud: number)
 		made.label.TextColor3 = text.color
 		made.label.TextTransparency = text.transparency
 	end
-	if piece.userId then
-		made.image.Image = FaceShapes.headImage(piece.userId)
+	if piece.image then
+		made.image.Image = piece.image
+		-- A face: round, on a backing; a picture: its own corners, clear.
+		made.corner.CornerRadius = if piece.radius then UDim.new(0, piece.radius) else UDim.new(0.5, 0)
+		made.image.BackgroundTransparency = if piece.radius then 1 else 0
 	end
 end
 
@@ -367,22 +390,17 @@ local function radiusOf(drum: BasePart): number
 	return math.min(drum.Size.Y, drum.Size.Z) / 2
 end
 
--- The drum's axis, looking out of its front (an upright cylinder's height
--- is its X, so its look vector is level).
-local function axisOf(drum: BasePart): CFrame
-	return CFrame.lookAt(drum.Position, drum.Position + drum.CFrame.LookVector)
-end
+local axisOf = Drum.axisOf
 
 -- A slot's turn from the drum's front, and its shell's place on the axis
 -- (Front face out of the slot; X up, like the drum).
-local function slotTurn(slot: number): CFrame
-	return CFrame.Angles(0, (slot - 1) * math.pi / 2, 0)
-end
+local slotTurn = Drum.slotTurn
 local UPRIGHT = CFrame.Angles(0, 0, math.pi / 2)
 
 local function CurvedFace(props: Props)
 	local state = React.useRef(nil :: any)
 	local boardCount = #props.boards
+	local slots = props.slots or SLOTS
 
 	-- Set up once per drum: an image per board, a shell per slot, the
 	-- pieces' homes.
@@ -411,7 +429,7 @@ local function CurvedFace(props: Props)
 		-- The shells: clear cylinders just over the drum, one per slot,
 		-- each showing its board on its Front face (the 90 degrees measured).
 		local shells: { BasePart } = {}
-		for slot = 1, SLOTS do
+		for slot = 1, slots do
 			local shell = Instance.new("Part")
 			shell.Name = `Shell{slot}`
 			shell.Shape = Enum.PartType.Cylinder
@@ -450,8 +468,8 @@ local function CurvedFace(props: Props)
 			local axis = axisOf(drum)
 			local toCamera = (camera.CFrame.Position - drum.Position) * Vector3.new(1, 0, 1)
 			local changed = false
-			for slot = 1, SLOTS do
-				local out = (axis * slotTurn(slot)).LookVector
+			for slot = 1, slots do
+				local out = (axis * slotTurn(slot, slots)).LookVector
 				local facing = toCamera.Magnitude < 1e-3 or out:Dot(toCamera.Unit) > -0.2
 				if current.shown[slot] ~= facing then
 					current.shown[slot] = facing
@@ -468,7 +486,7 @@ local function CurvedFace(props: Props)
 			end
 			current.last = now
 			for slot, shell in shells do
-				shell.CFrame = axis * slotTurn(slot) * UPRIGHT
+				shell.CFrame = axis * slotTurn(slot, slots) * UPRIGHT
 			end
 			for index, made in current.made do
 				local offset = current.offsets[index]
@@ -486,7 +504,7 @@ local function CurvedFace(props: Props)
 				image:Destroy()
 			end
 		end
-	end, { props.drum, boardCount } :: { any })
+	end, { props.drum, boardCount, slots } :: { any })
 
 	-- Every change: repaint boards whose boxes changed; place the words and
 	-- faces of every slot.
@@ -517,7 +535,7 @@ local function CurvedFace(props: Props)
 			end
 			local pps = props.pixelsPerStud
 			local count = 0
-			for slot = 1, SLOTS do
+			for slot = 1, slots do
 				for _, piece in perBoard[(slot - 1) % #boards + 1] do
 					count += 1
 					local made = current.made[count] or make(current.folder, current.guis)
@@ -527,7 +545,7 @@ local function CurvedFace(props: Props)
 					made.gui.Enabled = current.shown[slot] == true
 					local angle = (piece.cx - props.width / 2) / (radius * pps)
 					local up = drumHeight / 2 - (props.top + piece.cy) / pps
-					current.offsets[count] = slotTurn(slot) * CFrame.Angles(0, angle, 0) * CFrame.new(0, up, -(radius + SHELL_LIFT + piece.lift))
+					current.offsets[count] = slotTurn(slot, slots) * CFrame.Angles(0, angle, 0) * CFrame.new(0, up, -(radius + SHELL_LIFT + piece.lift))
 				end
 			end
 			for index = #current.made, count + 1, -1 do
@@ -540,7 +558,7 @@ local function CurvedFace(props: Props)
 			current.last = nil -- place them on the next frame
 		end)
 		return nil
-	end, { props.boards, props.drum } :: { any })
+	end, { props.boards, props.drum, slots } :: { any })
 
 	return nil
 end

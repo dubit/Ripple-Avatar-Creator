@@ -7,13 +7,17 @@
 
 	Shared, not the player's own, and bare: no header, the cards are the
 	whole face. The monolith is a drum (its "Base", a cylinder just tall
-	enough for the boards, with room under them for the prompt) that spins
-	steadily (spin), with two boards wrapped round it four times, 1, 2, 1,
-	2 (boards; CurvedFace): the leaderboard, and the rest. Its PrimaryPart
-	is an invisible part on the drum's front the boards' size: it sets
-	their size and height, and holds the prompt, which stays put. Over the
-	drum float the item (FloatingItem: its 3D model, bobbing and swaying)
-	and the time left or how it ended (FloatingLabel).
+	enough for the boards, with room under them for the prompts) that
+	spins steadily (spin), with three sides (slots; boards, CurvedFace):
+	the bidding (copies, how many bid, the latest bids), the top bidders,
+	and the item (its picture, kind, name, maker, description; whether
+	the player owns it). Each side has its own prompt under it, turning
+	with it (sides): Bid (or Raise bid, Claim, Results), See bidders (See
+	winners), Wear (tries it on; no window). Its PrimaryPart is an
+	invisible part on the drum's front the boards' size: it sets their
+	size and height. Over the drum float the item (FloatingItem: its 3D
+	model, bobbing and swaying) and the time left or how it ended
+	(FloatingLabel).
 
 	The face is the race (user, 2026-12-09: a top-N that shows thousands
 	bid and a few are in contention, as real people):
@@ -23,8 +27,10 @@
 	    that's in
 	  · the player's own row (rank and bid, or what it takes to get in)
 	  · the latest bids, as they come
-	The window (the prompt) has the bid or claim on the left and the full
-	ranking, a page at a time, on the right (AuctionRanking).
+	The window has three tabs, opening on the one for the side whose prompt
+	opened it: Bid (the bid, claim or result, and the race in numbers), Top
+	bidders (the full ranking, a page at a time: AuctionRanking) and Item
+	(what it is, and Wear).
 
 	Phases (phaseOf): live; closing (the last snipeWindow seconds, when a
 	bid extends it); finishing (past its finish, before a server has
@@ -32,8 +38,9 @@
 	isn't shown. In Studio a `Preview` attribute shows a made-up lot in a
 	given state instead (AuctionPreviews).
 
-	The prompt: Bid / Raise bid while it's live or closing, Claim once
-	they've won, Results once it's ended otherwise; none while finishing.
+	The bidding side's prompt: Bid / Raise bid while it's live or closing,
+	Claim once they've won, Results once it's ended otherwise; none while
+	finishing (nor the bidders'). The item's: Wear, always.
 
 	The suggested bid (a placeholder rule, to tune): the least that ranks,
 	plus a margin that grows as the finish nears (a quarter of the spread
@@ -42,11 +49,14 @@
 	beats their own bid, and never more than they can bid.
 ]]
 
+local MarketplaceService = game:GetService("MarketplaceService")
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local React = require(ReplicatedStorage:WaitForChild("Packages"):WaitForChild("React"))
 local Bolt = require(ReplicatedStorage:WaitForChild("Bolt"))
+local Network = require(ReplicatedStorage:WaitForChild("Network"))
 local PointsConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("PointsConfig"))
 local AuctionConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("AuctionConfig"))
 
@@ -62,6 +72,7 @@ local Tokens = require(views:WaitForChild("Tokens"))
 local Sounds = require(views:WaitForChild("Sounds"))
 local useSkin = require(views:WaitForChild("hooks"):WaitForChild("useSkin"))
 local PillButton = require(views:WaitForChild("components"):WaitForChild("PillButton"))
+local PillTabs = require(views:WaitForChild("components"):WaitForChild("PillTabs"))
 local NotificationsPrompt = require(views:WaitForChild("NotificationsPrompt"))
 
 local e = React.createElement
@@ -103,9 +114,81 @@ local REFUSALS: { [string]: string } = {
 local Auction = {}
 Auction.shared = true
 Auction.bare = true
-Auction.spin = 12 -- degrees a second: the drum turns steadily, so everyone sees both boards
+Auction.spin = 12 -- degrees a second: the drum turns steadily, so everyone sees every side
+Auction.slots = 3 -- sides: bidding, top bidders, the item
 Auction.promptHeight = -0.5 -- studs from the boards' bottom: under them, near the floor
-Auction.windowSize = Vector2.new(780, 500)
+Auction.windowSize = Vector2.new(780, 540)
+
+-- ===== The item =====
+
+-- Its kind, as a person would say it.
+local KINDS: { [string]: string } = {
+	HairAccessory = "Hair",
+	ShirtAccessory = "Shirt",
+	TShirtAccessory = "T-shirt",
+	SweaterAccessory = "Sweater",
+	JacketAccessory = "Jacket",
+	PantsAccessory = "Pants",
+	ShortsAccessory = "Shorts",
+	DressSkirtAccessory = "Dress / skirt",
+	TShirt = "T-shirt",
+	DynamicHead = "Head",
+}
+
+local function kindOf(typeName: string?): string
+	if not typeName then
+		return "Item"
+	end
+	if KINDS[typeName] then
+		return KINDS[typeName]
+	end
+	-- "FaceAccessory" -> "Face accessory"
+	local spaced = string.gsub(typeName, "(%l)(%u)", "%1 %2")
+	return string.upper(string.sub(spaced, 1, 1)) .. string.lower(string.sub(spaced, 2))
+end
+
+-- What Roblox says about an item (description, maker) and whether this
+-- player owns it: asked once per item and kept (a failure is asked again
+-- after RETRY seconds).
+local RETRY = 30
+local details: { [number]: any } = {}
+
+local function detailsOf(assetId: number): any
+	local known = details[assetId]
+	if known and not (known.failed and os.clock() - known.at > RETRY) then
+		return known
+	end
+	details[assetId] = { loading = true }
+	task.spawn(function()
+		local ok, info = pcall(function()
+			return MarketplaceService:GetProductInfo(assetId, Enum.InfoType.Asset)
+		end)
+		local ownsOk, owns = pcall(function()
+			return MarketplaceService:PlayerOwnsAsset(Players.LocalPlayer, assetId)
+		end)
+		if ok and type(info) == "table" then
+			details[assetId] = {
+				description = info.Description or "",
+				creator = if type(info.Creator) == "table" then info.Creator.Name else nil,
+				owned = ownsOk and owns == true,
+			}
+		else
+			warn(`[Auction] couldn't get item {assetId}'s details: {info}`)
+			details[assetId] = { failed = true, at = os.clock(), owned = ownsOk and owns == true }
+		end
+	end)
+	return details[assetId]
+end
+
+local function thumbnailOf(assetId: number, size: number): string
+	return `rbxthumb://type=Asset&id={assetId}&w={size}&h={size}`
+end
+
+-- Tries it on (like a pick from a ring: replacing the same kind).
+local function wear(lot: any)
+	Sounds.play("tryOn")
+	Network.Intent.Avatar:FireServer(Network.Actions.Avatar.TryOn, { targetId = lot.assetId, kind = "Asset" }, { replaceSameType = true })
+end
 
 -- ===== The lot =====
 
@@ -407,8 +490,89 @@ local function info(props: any, lot: any, ended: boolean): ({ Shape }, number)
 	return list, height
 end
 
--- Two boards, each BOARD_HEIGHT tall with its content centred: the
--- leaderboard, and the rest (CurvedFace puts them round the drum 1, 2, 1, 2).
+-- Lines of at most `width` px at `size` (an estimate: text on the drum is
+-- one line per shape), at most maxLines, the last ending "…" if cut.
+-- A letter's average width, in ems, generously (measured on the drum,
+-- 2026-12-10: 0.52 overran by a tenth at 20 px, weight 600).
+local function glyphOf(weight: number): number
+	return if weight >= 800 then 0.7 else 0.62
+end
+local function wrap(value: string, size: number, weight: number, width: number, maxLines: number): { string }
+	local perLine = math.max(4, math.floor(width / (size * glyphOf(weight))))
+	local lines: { string } = {}
+	local line = ""
+	local cut = false
+	for word in string.gmatch(value, "%S+") do
+		if (utf8.len(word) or #word) > perLine then
+			word = string.sub(word, 1, utf8.offset(word, perLine - 1) :: number - 1) .. "…"
+		end
+		local candidate = if line == "" then word else `{line} {word}`
+		if (utf8.len(candidate) or #candidate) <= perLine then
+			line = candidate
+		elseif #lines + 1 < maxLines then
+			table.insert(lines, line)
+			line = word
+		else
+			cut = true
+			break
+		end
+	end
+	if line ~= "" then
+		if cut then
+			while (utf8.len(line) or #line) > perLine - 1 do
+				line = string.match(line, "^(.*)%s%S+$") or string.sub(line, 1, perLine - 2)
+			end
+			line ..= "…"
+		end
+		table.insert(lines, line)
+	end
+	return lines
+end
+
+-- The item: its picture, kind, name, maker and description, and whether
+-- the player owns it.
+local THUMB = 120
+local function itemBoard(lot: any): ({ Shape }, number)
+	local list: { Shape } = {}
+	local rows: { Shape } = {}
+	local known = detailsOf(lot.assetId)
+	local x, y, w = CARD_INSET + CARD_PAD_X, CARD_INSET + CARD_PAD_Y + 4, FACE_WIDTH - 2 * (CARD_INSET + CARD_PAD_X)
+	local top = y
+	box(rows, x, y, THUMB, THUMB, 16, Color3.fromRGB(58, 68, 84))
+	table.insert(rows, { kind = "image", x = x, y = y, w = THUMB, h = THUMB, image = thumbnailOf(lot.assetId, 150), radius = 16 } :: any)
+	local rx, rw = x + THUMB + 16, w - THUMB - 16
+	local ry = y
+	text(rows, rx, ry, rw, 24, string.upper(kindOf(lot.typeName)), 18, 900, Tokens.color.accent)
+	ry += 26
+	for _, line in wrap(lot.name, 28, 900, rw, 2) do
+		text(rows, rx, ry, rw, 34, line, 28, 900, PAPER)
+		ry += 34
+	end
+	if known.creator then
+		text(rows, rx, ry, rw, 26, `by {known.creator}`, 20, 700, PAPER, nil, 0.3)
+		ry += 26
+	end
+	if known.owned then
+		text(rows, rx, ry, rw, 26, "You own this", 20, 800, YOU_GREEN)
+		ry += 26
+	end
+	y = math.max(y + THUMB, ry) + 12
+	local description = if known.loading
+		then "Loading…"
+		elseif known.failed then "Couldn't load this item's details."
+		else (string.gsub(known.description, "%s+", " "))
+	for _, line in wrap(description, 20, 600, w, 4) do
+		text(rows, x, y, w, 26, line, 20, 600, PAPER, nil, 0.15)
+		y += 26
+	end
+	local height = (y - top) + CARD_PAD_Y * 2 + 4
+	card(list, 0, height)
+	table.move(rows, 1, #rows, #list + 1, list)
+	return list, height + CARD_INSET * 2
+end
+
+-- Three boards, each BOARD_HEIGHT tall with its content centred: the
+-- bidding, the top bidders, the item (one per side of the drum).
 function Auction.boards(props: any): { { Shape } }
 	local lot, mine = view(props)
 	if not lot then
@@ -417,12 +581,11 @@ function Auction.boards(props: any): { { Shape } }
 		return { list }
 	end
 	local ended = phaseOf(lot, props.now) == "ended"
-	local first, firstHeight = leaderboard(props, lot, mine, ended)
-	local second, secondHeight = info(props, lot, ended)
-	return {
-		shift(first, math.max(0, (BOARD_HEIGHT - firstHeight) / 2)),
-		shift(second, math.max(0, (BOARD_HEIGHT - secondHeight) / 2)),
-	}
+	local boards = {}
+	for _, made in { { info(props, lot, ended) }, { leaderboard(props, lot, mine, ended) }, { itemBoard(lot) } } do
+		table.insert(boards, shift(made[1], math.max(0, (BOARD_HEIGHT - made[2]) / 2)))
+	end
+	return boards
 end
 
 -- ===== The prompt =====
@@ -440,6 +603,41 @@ function Auction.prompt(props: any): any
 		return { text = if mine and mine.won and not mine.claimed then "Claim" else "Results", run = props.openWindow }
 	end
 	return nil
+end
+
+-- A prompt per side (as boards): the bidding's opens the window at the
+-- bid, the bidders' at the ranking; the item's tries it on.
+function Auction.sides(props: any): { any }
+	local lot = view(props)
+	if not lot then
+		return { false }
+	end
+	local phase = phaseOf(lot, props.now)
+	local main = Auction.prompt(props)
+	return {
+		if main
+			then {
+				text = main.text,
+				run = function()
+					props.openWindow("bid")
+				end,
+			}
+			else false,
+		if phase == "finishing"
+			then false
+			else {
+				text = if phase == "ended" then "See winners" else "See bidders",
+				run = function()
+					props.openWindow("bidders")
+				end,
+			},
+		{
+			text = "Wear",
+			run = function()
+				wear(lot)
+			end,
+		},
+	}
 end
 
 -- ===== The window =====
@@ -645,37 +843,176 @@ local function ResultPanel(props: any)
 	})
 end
 
+-- The race in numbers (beside the bid): what the bidding side shows.
+local function SummaryPanel(props: any)
+	local skin = useSkin()
+	local lot = view(props)
+	if not lot then
+		return nil
+	end
+	local ended = phaseOf(lot, props.now) == "ended"
+	local children: { [string]: any } = {}
+	local y = 0
+	local function line(key: string, value: string, style: any, height: number, transparency: number?)
+		children[key] = e(WindowText, {
+			text = value,
+			style = style,
+			transparency = transparency,
+			position = UDim2.fromOffset(0, skin.px(y)),
+			height = height,
+		})
+		y += height + 6
+	end
+	line("Copies", `{Tokens.grouped(lot.copies)} {if lot.copies == 1 then "copy" else "copies"} · the top {Tokens.grouped(lot.copies)} bids win`, Tokens.type.bodyStrong, 20)
+	line("Bidders", if ended then `{Tokens.grouped(lot.bidders or 0)} bid · {Tokens.grouped(lot.winners or 0)} won` else `{Tokens.grouped(lot.bidders or 0)} bidding`, Tokens.type.panelTitle, 24)
+	if lot.bids > 0 then
+		line("Top", `Top bid {Tokens.grouped(lot.top)} · lowest that wins {Tokens.grouped(lot.lowest)}`, Tokens.type.meta, 18, Tokens.alpha.textSoft)
+	end
+	local recent = lot.recent or {}
+	if not ended and #recent > 0 then
+		y += 10
+		line("Latest", "LATEST BIDS", Tokens.type.sectionLabel, 18, Tokens.alpha.textSoft)
+		for index = 1, math.min(6, #recent) do
+			local person = recent[index]
+			line(`Recent{index}`, `{person.name or "?"} bid {Tokens.grouped(person.amount)} · {ago(props.now - (person.at or props.now))}`, Tokens.type.meta, 18)
+		end
+	end
+	return e(React.Fragment, nil, children)
+end
+
+-- The item: its picture, kind, name, maker, description; Wear.
+local function ItemPanel(props: any)
+	local skin = useSkin()
+	local lot = view(props)
+	if not lot then
+		return nil
+	end
+	local known = detailsOf(lot.assetId)
+	local description = if known.loading
+		then "Loading…"
+		elseif known.failed then "Couldn't load this item's details."
+		elseif known.description == "" then "No description."
+		else known.description
+	local maker = if known.creator then `by {known.creator}` else ""
+	if known.owned then
+		maker ..= (if maker ~= "" then " · " else "") .. "You own this"
+	end
+	return e(React.Fragment, nil, {
+		Picture = e("ImageLabel", {
+			Size = UDim2.fromOffset(skin.px(240), skin.px(240)),
+			BackgroundColor3 = Tokens.color.white,
+			BackgroundTransparency = 0.92,
+			Image = thumbnailOf(lot.assetId, 420),
+		}, {
+			Corner = e("UICorner", { CornerRadius = UDim.new(0, skin.px(18)) }),
+		}),
+		Wear = e(PillButton, {
+			variant = "pill",
+			size = 48,
+			width = 240,
+			icon = "checkroom",
+			label = "Wear",
+			active = true,
+			position = UDim2.new(0, 0, 1, -skin.px(48)),
+			onActivated = function()
+				wear(lot)
+			end,
+		}),
+		Words = e("Frame", {
+			Position = UDim2.fromOffset(skin.px(264), 0),
+			Size = UDim2.new(1, -skin.px(264), 1, 0),
+			BackgroundTransparency = 1,
+		}, {
+			Kind = e(WindowText, {
+				text = string.upper(kindOf(lot.typeName)),
+				style = Tokens.type.sectionLabel,
+				color = Tokens.color.accent,
+				height = 18,
+			}),
+			Name = e(WindowText, {
+				text = lot.name,
+				style = { size = 22, weight = 900 },
+				position = UDim2.fromOffset(0, skin.px(24)),
+				height = 56,
+			}),
+			Maker = e(WindowText, {
+				text = maker,
+				style = Tokens.type.meta,
+				transparency = Tokens.alpha.textSoft,
+				position = UDim2.fromOffset(0, skin.px(84)),
+				height = 18,
+			}),
+			Description = e(WindowText, {
+				text = description,
+				style = Tokens.type.hint,
+				position = UDim2.fromOffset(0, skin.px(116)),
+				height = 240,
+			}),
+		}),
+	})
+end
+
 local function AuctionWindow(props: any)
 	local skin = useSkin()
+	local tab, setTab = React.useState(props.windowTab or "bid")
+	-- Each opening goes to the tab of the side that opened it.
+	React.useEffect(function()
+		setTab(props.windowTab or "bid")
+	end, { props.windowOpened })
 	local lot, mine = view(props)
 	if not lot then
 		return nil
 	end
 	local phase = phaseOf(lot, props.now)
-	local left = if bidding(phase)
-		then e(BidPanel, props)
-		elseif phase == "ended" and mine and mine.won and not mine.claimed then e(ClaimPanel, props)
-		elseif phase == "ended" then e(ResultPanel, props)
-		else nil
+	local claimable = phase == "ended" and mine and mine.won and not mine.claimed
+	local tabs = {
+		{ id = "bid", label = if bidding(phase) then "Bid" elseif claimable then "Claim" else "Results", icon = "toll" },
+		{ id = "bidders", label = if phase == "ended" then "Winners" else "Top bidders", icon = "star" },
+		{ id = "item", label = "Item", icon = "checkroom" },
+	}
+	local body
+	if tab == "bidders" then
+		body = e(AuctionRanking, { lot = lot, userId = props.userId })
+	elseif tab == "item" then
+		body = e(ItemPanel, props)
+	else
+		local left = if bidding(phase)
+			then e(BidPanel, props)
+			elseif claimable then e(ClaimPanel, props)
+			elseif phase == "ended" then e(ResultPanel, props)
+			else nil
+		body = e(React.Fragment, nil, {
+			Left = e("Frame", {
+				Size = UDim2.new(0, skin.px(300), 1, 0),
+				BackgroundTransparency = 1,
+			}, { Panel = left }),
+			Divider = e("Frame", {
+				Position = UDim2.fromOffset(skin.px(318), 0),
+				Size = UDim2.new(0, skin.px(1), 1, 0),
+				BackgroundColor3 = Tokens.color.white,
+				BackgroundTransparency = 0.85,
+				BorderSizePixel = 0,
+			}),
+			Right = e("Frame", {
+				Position = UDim2.fromOffset(skin.px(336), 0),
+				Size = UDim2.new(1, -skin.px(336), 1, 0),
+				BackgroundTransparency = 1,
+			}, { Summary = e(SummaryPanel, props) }),
+		})
+	end
 	return e(React.Fragment, nil, {
-		Left = e("Frame", {
-			Size = UDim2.new(0, skin.px(300), 1, 0),
-			BackgroundTransparency = 1,
-		}, { Panel = left }),
-		Divider = e("Frame", {
-			Position = UDim2.fromOffset(skin.px(318), 0),
-			Size = UDim2.new(0, skin.px(1), 1, 0),
-			BackgroundColor3 = Tokens.color.white,
-			BackgroundTransparency = 0.85,
-			BorderSizePixel = 0,
+		Tabs = e(PillTabs, {
+			tabs = tabs,
+			activeId = tab,
+			onSelect = setTab,
+			tabWidth = 180,
+			height = 44,
 		}),
-		Right = e("Frame", {
-			Position = UDim2.fromOffset(skin.px(336), 0),
-			Size = UDim2.new(1, -skin.px(336), 1, 0),
+		Body = e("Frame", {
+			Position = UDim2.fromOffset(0, skin.px(60)),
+			Size = UDim2.new(1, 0, 1, -skin.px(60)),
 			BackgroundTransparency = 1,
-		}, {
-			Ranking = e(AuctionRanking, { lot = lot, userId = props.userId }),
-		}),
+		}, { [tab] = body }),
 	})
 end
 
