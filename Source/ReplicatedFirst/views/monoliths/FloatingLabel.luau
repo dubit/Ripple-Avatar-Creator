@@ -29,19 +29,38 @@ local INK = Color3.fromRGB(20, 20, 24)
 local WIDTH, HEIGHT = 18, 4.6 -- studs
 local MAX_DISTANCE = 150
 
--- Half an upright part's height (an upright cylinder's height is its X).
-local function halfHeight(part: BasePart): number
+-- Where, in the part's own space, `height` studs over its top is. An
+-- upright cylinder lies along its X axis (Roblox cylinders are on their
+-- side by default), so its top is along X; anything else, along Y.
+local function aboveTop(part: BasePart, height: number): Vector3
 	if part:IsA("Part") and part.Shape == Enum.PartType.Cylinder then
-		return part.Size.X / 2
+		local up = if part.CFrame.RightVector.Y >= 0 then 1 else -1
+		return Vector3.new(up * (part.Size.X / 2 + height), 0, 0)
 	end
-	return part.Size.Y / 2
+	local up = if part.CFrame.UpVector.Y >= 0 then 1 else -1
+	return Vector3.new(0, up * (part.Size.Y / 2 + height), 0)
 end
 
 local function FloatingLabel(props: { over: BasePart, height: number, caption: string, text: string, color: Color3? })
+	-- Hung from an attachment over the part's real top, so it stays over the
+	-- middle as the part turns.
+	local anchor, setAnchor = React.useState(nil :: Attachment?)
+	React.useEffect(function()
+		local attachment = Instance.new("Attachment")
+		attachment.Name = "FloatingLabel"
+		attachment.Position = aboveTop(props.over, props.height)
+		attachment.Parent = props.over
+		setAnchor(attachment)
+		return function()
+			attachment:Destroy()
+		end
+	end, { props.over, props.height } :: { any })
+	if not anchor then
+		return nil
+	end
 	return e("BillboardGui", {
-		Adornee = props.over,
+		Adornee = anchor,
 		Size = UDim2.fromScale(WIDTH, HEIGHT),
-		StudsOffsetWorldSpace = Vector3.new(0, halfHeight(props.over) + props.height, 0),
 		LightInfluence = 0,
 		MaxDistance = MAX_DISTANCE,
 		ResetOnSpawn = false,

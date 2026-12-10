@@ -26,7 +26,7 @@ local React = require(ReplicatedStorage:WaitForChild("Packages"):WaitForChild("R
 local views = script.Parent.Parent
 local ItemModel = require(views:WaitForChild("catalogue"):WaitForChild("ItemModel"))
 
-local SIZE = 4.5 -- studs: the model's longest side
+local SIZE = 13.5 -- studs: the model's longest side (user, 2026-12-09: big)
 local BOB = 0.35 -- studs up and down
 local BOB_PERIOD = 3 -- seconds
 local SWAY = math.rad(18) -- either side of facing the front
