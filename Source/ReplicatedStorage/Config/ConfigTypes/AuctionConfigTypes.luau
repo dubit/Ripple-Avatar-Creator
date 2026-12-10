@@ -11,7 +11,7 @@ export type AuctionConfig = {
     maxCopies: number, -- copies in one lot (the top this-many bids win)
     claimDistance: number, -- studs from the lot's monolith to claim
     settleInterval: number, -- seconds between checks for finished lots
-    publishInterval: number, -- seconds between a lot's cross-server updates
+    publishInterval: number, -- seconds between the auction loop's ticks (keeping, polling)
 }
 
 return nil

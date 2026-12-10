@@ -186,11 +186,13 @@ local function AuctionRanking(props: { lot: any, userId: number })
 			height = 22,
 		}),
 		You = e(WindowText, {
-			text = if mine
+			text = if mine and mine.rank == 0
+				then `You bid {Tokens.grouped(mine.amount)} · not in the top {Tokens.grouped(mine.beyond or lot.copies)}`
+				elseif mine
 				then `You're #{Tokens.grouped(mine.rank)} with {Tokens.grouped(mine.amount)}` .. (if mine.rank <= lot.copies then (if ended then " · you won" else " · winning") else " · not in the top")
 				else "",
 			style = Tokens.type.meta,
-			color = if mine and mine.rank <= lot.copies then Tokens.color.accentSoft else nil,
+			color = if mine and mine.rank > 0 and mine.rank <= lot.copies then Tokens.color.accentSoft else nil,
 			transparency = Tokens.alpha.textSoft,
 			position = UDim2.fromOffset(0, skin.px(24)),
 			height = 20,
@@ -244,7 +246,7 @@ local function AuctionRanking(props: { lot: any, userId: number })
 				end
 			end,
 		}),
-		FindMe = if mine
+		FindMe = if mine and mine.rank > 0
 			then e(PillButton, {
 				variant = "pill",
 				size = 36,
