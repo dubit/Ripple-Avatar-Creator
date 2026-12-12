@@ -74,7 +74,7 @@ Use the query templates below. Replace `PROJECT.DATASET` with the values from `.
 
 ## Event Catalogue (Ripple Avatar Creator)
 
-Every custom event the game sends, with its params (all snake_case). Besides these, every controller action is logged as `controller_action` (`controller_name`, `action_name`) unless listed in `AnalyticsConfig.excludedActions` (currently `View` and `Track`, since navigation and recommendations log their own events), and every event carries the global dimensions above when they're enabled.
+Every custom event the game sends, with its params (all snake_case). Besides these, every controller action is logged as `controller_action` (`controller_name`, `action_name`) unless listed in `AnalyticsConfig.excludedActions` (currently `View`, `Monolith`, `Track` and `ShareRing`, since navigation, monoliths and recommendations log their own events), and every event carries the global dimensions above when they're enabled.
 
 | Area | Event | Params | Sent from |
 |------|-------|--------|-----------|
@@ -82,12 +82,13 @@ Every custom event the game sends, with its params (all snake_case). Besides the
 | Navigation | `tab_open` | `tab` (Catalogue / Stores / Outfits / Basket / Wearing), `from` (`world` or the previous root) | NavigationController |
 | | `screen_view` | `root`, `screen` (`home`, `item`, `store`, `storeSection`, `outfit`, `skin`), `depth` (breadcrumb levels) | NavigationController |
 | | `panel_close` | `root`, `depth` | NavigationController |
+| | `monolith_open` | `kind` (Auction / Points / Invites / ShareLink / Tasks), `tab` (`bid`, `bidders`, or `main`), `lot_id` (auction drums) | NavigationController |
 | Try-on | `try_on`, `take_off` | `item_id`, `item_kind` (Asset / Bundle), `item_type` | AvatarController |
 | | `reset` | (none) | AvatarController |
 | Basket | `basket_add`, `basket_remove` | `item_id`, `item_kind`, `item_type` (one event per item) | BasketController |
 | Favourites | `favourite`, `unfavourite` | `item_id`, `item_kind` | FavouritesController |
 | Purchase | `purchase_prompted` | `item_ids`, `item_count`, `store_code` | PurchaseController |
-| | `purchase_completed` | `item_ids`, `item_count`, `robux_spent`, `store_code` | PurchaseController |
+| | `purchase_completed` | `item_ids`, `item_count`, `robux_spent` (client-reported), `robux_price` (Roblox's prices as checked by the server), `store_code` | PurchaseController |
 | | `purchase_cancelled` | `item_count`, `reason` | PurchaseController |
 | Outfits | `outfit_save` | `outfit_id`, `item_count`, `replaced` (overwrite) | OutfitsController |
 | | `outfit_delete` | `outfit_id`, `item_count` | OutfitsController |
@@ -107,9 +108,23 @@ Every custom event the game sends, with its params (all snake_case). Besides the
 | | `rec_pick` | `trail_id`, `depth`, `item_id`, `reason`, `slot` (also logged as `try_on`) | RecommendationsController |
 | | `rec_back` | `trail_id`, `depth`, `undone` (false: the outfit had changed since, so only the ring went back) | RecommendationsController |
 | | `rec_close` | `trail_id`, `depth`, `rings` (shown), `picks`, `reason` (`tap`, `walk_away`, `respawn`) | RecommendationsController |
+| Points | `points_earned` | `source` (`purchase`, `group`, `notifications`, `referral`, …), `amount`, `balance` (after), `ref` (item key, referred user id, …) | PointsService |
+| | `points_spent` | `source` (`auction`), `amount`, `balance`, `ref` (the lot's item name) | PointsService |
+| | `points_released` | `hold_id` (`lot:<lotId>`), `amount`: a bid's hold let go (outbid, lost or cancelled) | PointsService |
+| Auctions | `bid_placed` | `lot_id`, `amount`, `previous` (their bid before; 0 = first), `seconds_left` | AuctionsController |
+| | `bid_refused` | `lot_id`, `reason` (`low`, `raise`, `points`, `ended`, …) | AuctionsController |
+| | `bid_outbid` | `lot_id`, `amount`, `copies` (online players; offline ones get `auction_lost` at the end) | AuctionService |
+| | `auction_extended` | `lot_id`, `amount`, `seconds_left` (before), `added` (seconds) | AuctionService |
+| | `auction_won` | `lot_id`, `asset_id`, `amount`, `rank`, `copies`, `bidders`. Per lot, min/max `amount` are the lowest and top winning bids | AuctionService (settling server) |
+| | `auction_lost` | `lot_id`, `asset_id`, `amount`, `copies`, `bidders` | AuctionService (settling server) |
+| | `item_claim_prompted`, `item_claimed` | `lot_id`, `asset_id` | AuctionsController |
+| | `item_claim_refused` | `lot_id`, `reason` (`not won`, `not here`, `gone`, `try again`, `sold out`, `claimed`) | AuctionsController |
+| | `item_possible_leak` | `lot_id`, `asset_id` | AuctionsController |
 | World | `heatmap_summary`, `heatmap_cell`, `heatmap_presence` | see Heatmap Query | HeatmapService |
 
 When adding an event, add its row here in the same change.
+
+Points and auction events are sent for the user whether or not they're on the sending server (an auction settles, or a hold is released, while they're away). Those sent while they're not on it carry `offline = true` and none of the per-player dimensions.
 
 ## Query Templates
 
@@ -303,7 +318,7 @@ The user describes what they want in natural language. Write SQL using the same 
 - **Campaign attribution is available on every event** via the `launch_data` user property (see the Campaign / Acquisition Query). If the user asks about ad campaigns, creatives, traffic sources, or "where players came from", segment on `launch_data`. Untagged joins show as `"organic"`. In Studio playtests, `launch_data` reflects a `workspace.TestLaunchData` attribute/StringValue if one is set (otherwise `"organic"`).
 - **Heatmap data is versioned by `heatmap_gen`** (an event param on all heatmap events). Always scope a heatmap query to a single `heatmap_gen` — summing across generations mixes grids with different cell sizes/bounds. See the Heatmap Query note.
 - **Global dimensions** (registered in `AnalyticsDimensions.luau`, enabled by `AnalyticsConfig.globalParams`: `basket_count`, `worn_count`, `outfits_count`, `stores_count`) are stamped as event params on almost every event, so you can segment ANY metric by player state — add the relevant `event_params` UNNEST as a column and `GROUP BY` it, exactly like the demographics/campaign patterns. They're absent from aggregate events (`heatmap_summary`) and `player_join`. If a dimension the user asks about isn't present, it likely isn't listed in `globalParams`.
-- **Experiment cohorts** ride every event as `exp_<name>` params (deterministic per player; see the Experiment Cohorts Query). Any metric can be segmented by cohort. Unlike global dimensions these are stamped even on `player_join`. `place_version` / `place_id` also ride every event — use `place_version` to scope analysis to a specific published build (it increments on each Studio publish; `0` = unpublished Studio session).
+- **Experiment cohorts** ride every event as `exp_<name>` params (deterministic per player; see the Experiment Cohorts Query). Any metric can be segmented by cohort. Unlike global dimensions these are stamped even on `player_join`. `place_version` / `place_id` also ride every event — use `place_version` to scope analysis to a specific published build (it increments on each Studio publish; `0` = unpublished Studio session). In test mode (QA on EDGE: fake purchases and claims) every event also carries `test_mode = true`; leave those out of real figures.
 - **GA4 infers each param's value type — read the matching field.** The Measurement Protocol files every event/user param into exactly one of `value.string_value`, `value.int_value`, or `value.double_value` based on what the value *looks like*, regardless of how the game sent it. A numeric-looking value — even one the game sent as a string via `tostring()`, e.g. an experiment cohort `"35"` — lands in `int_value`, so reading `string_value` returns NULL and makes a present param look missing. When a param's type is uncertain (especially `exp_*` cohorts and anything stamped via `tostring()`), extract with `COALESCE(CAST(value.int_value AS STRING), value.string_value)`. **If a *column* comes back all-NULL but the events clearly exist, suspect this before concluding the data isn't there.**
 - **Always measure standard deviation alongside any mean.** Whenever you compute an average (session length, action counts per user, player-seconds per cell, etc.), also query STDDEV in the same pass. Then act on what the SD reveals:
   - If SD is low relative to the mean → the mean is trustworthy, report it confidently

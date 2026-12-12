@@ -29,8 +29,10 @@ local views = script.Parent
 local Tokens = require(views:WaitForChild("Tokens"))
 local SkinAssets = require(views:WaitForChild("SkinAssets"))
 local useBoltState = require(views:WaitForChild("hooks"):WaitForChild("useBoltState"))
+local NotificationsPrompt = require(views:WaitForChild("NotificationsPrompt"))
 
 local STEP = "ring"
+local NOTIFICATIONS_DELAY = 20 -- seconds after the first ring opens before asking about notifications
 local IDLE_SECONDS = 5 -- standing still this long with nothing open
 local MOVING = 0.5 -- studs/second of root-part speed that counts as moving
 local FADE = 4 -- per second, in and out
@@ -133,6 +135,19 @@ local function OnboardingHint(props: { active: boolean })
 	-- Not until the saved state has arrived (ownerId set), so a player who
 	-- has done it never sees a flash of the hint.
 	local wanted = state.ownerId ~= "" and not table.find(state.done, STEP)
+
+	-- Onboarding's end (their first ring, this session): a while later, ask
+	-- them to turn on notifications (NotificationsPrompt; features/
+	-- points-auctions). Once per session at most.
+	local wasWanted = React.useRef(false)
+	React.useEffect(function()
+		if wanted then
+			wasWanted.current = true
+		elseif wasWanted.current then
+			wasWanted.current = false
+			task.delay(NOTIFICATIONS_DELAY, NotificationsPrompt.ask)
+		end
+	end, { wanted })
 
 	local active = React.useRef(props.active)
 	active.current = props.active

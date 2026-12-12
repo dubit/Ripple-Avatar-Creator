@@ -11,7 +11,9 @@
 	    AnalyticsService as the `launch_data` acquisition property;
 	  · share links: "s:<code>" (a share code, SharedContentService), from
 	    the share dialog's QR. Fields are "key:value" joined by "|", so a
-	    link can carry more later ("s:7KQ2XM|c:wknd-adA").
+	    link can carry more later ("s:7KQ2XM|c:wknd-adA");
+	  · referral links: "r:<userId>", a player's own link (the share-link
+	    monolith); whoever it brings earns them RAW Points.
 
 	A plain tag has no ":", so the two never collide.
 
@@ -24,6 +26,8 @@
 		shareCode(text) -> string?    the "s" field, upper-cased
 		shareLink(code) -> string     the link that opens a code in this
 		                              experience (what the QR holds)
+		referrer(text) -> number?     the "r" field's user id
+		referralLink(userId) -> string   a player's own link
 ]]
 
 local RunService = game:GetService("RunService")
@@ -72,6 +76,15 @@ end
 
 function LaunchData.shareLink(code: string): string
 	return "https://www.roblox.com/games/start?placeId=" .. game.PlaceId .. "&launchData=s:" .. code
+end
+
+function LaunchData.referrer(text: string): number?
+	local id = tonumber(LaunchData.parse(text).r)
+	return if id and id > 0 and id % 1 == 0 then id else nil
+end
+
+function LaunchData.referralLink(userId: number): string
+	return "https://www.roblox.com/games/start?placeId=" .. game.PlaceId .. "&launchData=r:" .. userId
 end
 
 return LaunchData

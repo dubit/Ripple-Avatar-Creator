@@ -52,6 +52,7 @@ local WorldRenderer = require(views:WaitForChild("WorldRenderer"))
 local RecommendationRing = require(views:WaitForChild("RecommendationRing"))
 local OnboardingHint = require(views:WaitForChild("OnboardingHint"))
 local OthersRings = require(views:WaitForChild("OthersRings"))
+local Monoliths = require(views:WaitForChild("monoliths"):WaitForChild("Monoliths"))
 local ShareDialog = require(views:WaitForChild("screens"):WaitForChild("ShareDialog"))
 local StoreDialogs = require(views:WaitForChild("screens"):WaitForChild("StoreDialogs"))
 local StoresClient = require(views:WaitForChild("catalogue"):WaitForChild("StoresClient"))
@@ -736,6 +737,7 @@ local function Hud()
 			Ring = e(RecommendationRing, { open = ringOpen, wornIds = rawLook.worn, onClose = closeRing, hold = nav.isOpen }),
 			Onboarding = e(OnboardingHint, { active = not nav.isOpen and not ringOpen }),
 			OthersRings = e(OthersRings, { enabled = not nav.isOpen }),
+			Monoliths = e(Monoliths),
 			World = e(React.Fragment, nil, worldHuds),
 			Panel = e(React.Fragment, nil, panels),
 			Share = e(ShareDialog, {

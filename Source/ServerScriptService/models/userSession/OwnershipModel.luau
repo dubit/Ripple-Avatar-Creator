@@ -35,7 +35,8 @@ export type Purchase = {
 	bought: { string },
 }
 
-export type PendingItem = { targetId: number, kind: "Asset" | "Bundle", key: string }
+-- price: Robux at the prompt (from Roblox, for RAW Points), if known.
+export type PendingItem = { targetId: number, kind: "Asset" | "Bundle", key: string, price: number? }
 
 export type OwnershipModel = typeof(setmetatable({} :: {
 	owned: { string },

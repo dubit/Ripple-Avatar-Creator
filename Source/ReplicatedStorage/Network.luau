@@ -42,11 +42,13 @@ local NetworkBuilder = require(script.Parent:WaitForChild("NetworkBuilder"))
 -- Network Configuration: Single source of truth for all controllers and state
 local NetworkConfig = {
 	Controllers = {
+		Auctions = {}, -- no actions: bids and claims are remote functions (AuctionsController)
 		Avatar = { "TryOn", "TakeOff", "TakeOffMany", "WearMany", "TakeOffAll", "Undo", "Reset", "WearRobloxOutfit", "WearUserLook", "SetSkin", "RefreshOwn", "SetScale", "MoveLayer" },
 		Basket = { "Add", "Remove", "AddMany", "RemoveMany", "Clear" },
 		Community = { "Favourite", "Report", "Open", "Moderate" },
 		Favourites = { "Toggle" },
-		Navigation = { "View" },
+		Navigation = { "View", "Monolith" },
+		Points = { "CheckGroup", "NotificationsPrompted" },
 		Outfits = { "Save", "Overwrite", "Rename", "Delete", "WearAll", "WearSelected", "Follow", "Share", "ShareCreation", "WearShared", "SavedToRoblox" },
 		Purchase = { "Buy", "Finished", "Check" },
 		Recommendations = { "Track", "ShareRing" },
@@ -114,6 +116,34 @@ local NetworkConfig = {
 			owned = {},
 			purchase = { id = 0, state = "idle", reason = "", bought = {} },
 		},
+		-- The player's RAW Points (session only; PointsModel, a copy of what
+		-- PointsService keeps): balance, held by bids, available, totals by
+		-- source, the newest ledger entries { id, at, source, amount,
+		-- balance, ref? } and how many older pages there are.
+		Points = {
+			ownerId = "",
+			ready = false,
+			balance = 0,
+			held = 0,
+			available = 0,
+			totals = {},
+			counts = {},
+			recent = {},
+			pages = 0,
+		},
+		-- Every lot on this server's list (shared, session only;
+		-- AuctionsModel): lots[id] = { id, assetId, name, copies, finishAt,
+		-- monolith, state, top, lowest, bids, minimum, winners? }.
+		Auctions = {
+			ownerId = "",
+			lots = {},
+		},
+		-- The player's own side of each lot (session only; BidsModel):
+		-- bids[lotId] = { amount, winning, won, claimed }.
+		Bids = {
+			ownerId = "",
+			bids = {},
+		},
 		SlashCommand = {
 			ownerId = "",
 			message = "",
@@ -163,6 +193,7 @@ export type BasketAction = "Add" | "Remove" | "AddMany" | "RemoveMany" | "Clear"
 export type CommunityAction = "Favourite" | "Report" | "Open" | "Moderate"
 export type FavouritesAction = "Toggle"
 export type NavigationAction = "View"
+export type PointsAction = "CheckGroup" | "NotificationsPrompted"
 export type PurchaseAction = "Buy" | "Finished" | "Check"
 export type RecommendationsAction = "Track" | "ShareRing"
 export type OutfitsAction = "Save" | "Overwrite" | "Rename" | "Delete" | "WearAll" | "WearSelected" | "Follow" | "Share" | "ShareCreation" | "WearShared" | "SavedToRoblox"
