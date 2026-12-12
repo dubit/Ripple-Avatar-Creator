@@ -48,6 +48,12 @@
 	failed after retries). After a change the player's PointsModel is
 	refreshed here, or the server they're on is nudged (MessagingService
 	"Points").
+
+	Analytics (for the player, whether they're here or not):
+	  points_earned    { source, amount, balance, ref }   a credit
+	  points_spent     { source, amount, balance, ref }   a debit, or a hold spent
+	  points_released  { hold_id, amount }                a hold let go (a bid
+	                                                      outbid, lost or cancelled)
 ]]
 
 local DataStoreService = game:GetService("DataStoreService")
@@ -195,6 +201,33 @@ local function flushNudges()
 	end
 end
 
+-- Lazy, like AbstractController (avoids a load-order dependency).
+local analytics: any = nil
+local function track(userId: number, eventName: string, params: { [string]: any })
+	if analytics == nil then
+		local ok, service = pcall(function()
+			return require(ServerScriptService.services.framework.AnalyticsService)
+		end)
+		analytics = if ok then service else false
+	end
+	if analytics and analytics.isEnabled then
+		analytics:trackUserEvent(userId, eventName, params)
+	end
+end
+
+-- The entry just added (addEntry puts it first in recent), as an event.
+local function trackEntry(userId: number, eventName: string, record: Record?)
+	local entry = record and record.recent[1]
+	if entry then
+		track(userId, eventName, {
+			source = entry.source,
+			amount = math.abs(entry.amount),
+			balance = entry.balance,
+			ref = entry.ref,
+		})
+	end
+end
+
 -- Show the change: refresh the player here, or nudge the server they're on.
 local function after(userId: number, record: Record?)
 	local player = Players:GetPlayerByUserId(userId)
@@ -278,6 +311,7 @@ function PointsService.credit(userId: number, source: string, amount: number, en
 	end)
 	if ok and why == nil then
 		after(userId, record)
+		trackEntry(userId, "points_earned", record)
 	end
 	return ok, why
 end
@@ -298,6 +332,7 @@ function PointsService.debit(userId: number, source: string, amount: number, ent
 	end)
 	if ok and why == nil then
 		after(userId, record)
+		trackEntry(userId, "points_spent", record)
 	end
 	return ok and why ~= "not enough", why
 end
@@ -324,15 +359,18 @@ function PointsService.hold(userId: number, holdId: string, amount: number): (bo
 end
 
 function PointsService.release(userId: number, holdId: string): boolean
+	local amount = 0
 	local ok, why, record = update(userId, function(record)
 		if record.holds[holdId] == nil then
 			return false, "no hold"
 		end
+		amount = record.holds[holdId]
 		record.holds[holdId] = nil
 		return true, nil
 	end)
 	if ok and why == nil then
 		after(userId, record)
+		track(userId, "points_released", { hold_id = holdId, amount = amount })
 	end
 	return ok
 end
@@ -356,6 +394,9 @@ function PointsService.spendHold(userId: number, holdId: string, entryId: string
 	end)
 	if ok and (why == nil or why == "already") then
 		after(userId, record)
+	end
+	if ok and why == nil then
+		trackEntry(userId, "points_spent", record)
 	end
 	return ok and why ~= "no hold", why
 end

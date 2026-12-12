@@ -46,7 +46,9 @@
 	test_mode = true, as every event does in test mode.)
 
 	Analytics: purchase_prompted, purchase_completed (item ids, Robux spent as
-	the client reported it, store_code), purchase_cancelled (with the reason).
+	the client reported it, robux_price: Roblox's prices as checked here,
+	store_code), purchase_cancelled (with the reason). The points they earn
+	are PointsService's points_earned.
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -155,6 +157,18 @@ local function refsOf(raw: any, limit: number): { OwnershipService.Ref }
 	return refs
 end
 
+-- What the items bought cost at Roblox's prices when they were checked
+-- (what their RAW Points are worked out from).
+local function priceOf(items: { OwnershipModel.PendingItem }, bought: { string }): number
+	local total = 0
+	for _, item in items do
+		if table.find(bought, item.key) then
+			total += item.price or 0
+		end
+	end
+	return total
+end
+
 -- RAW Points for the items bought (see the header).
 local function creditPurchase(player: Player, items: { OwnershipModel.PendingItem }, bought: { string })
 	local perRobux = PointsConfig.sources.purchase and PointsConfig.sources.purchase.perRobux or 0
@@ -194,6 +208,7 @@ local function fakeBuy(player: Player, model: any, id: number, items: { Ownershi
 	track(player, "purchase_completed", {
 		item_ids = idList(keys),
 		item_count = #keys,
+		robux_price = priceOf(items, keys),
 		store_code = store,
 	})
 end
@@ -356,6 +371,7 @@ local function finished(player: Player, model: any, raw: any)
 			item_ids = idList(bought),
 			item_count = #bought,
 			robux_spent = if type(raw.robuxSpent) == "number" then raw.robuxSpent else nil,
+			robux_price = priceOf(pending.items, bought),
 			store_code = pending.store,
 		})
 	else

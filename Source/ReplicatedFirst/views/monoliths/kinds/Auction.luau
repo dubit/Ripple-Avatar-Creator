@@ -91,6 +91,10 @@ local CROWD_FACES = 7 -- faces in the crowd strip
 local FEED_LINES = 3 -- latest bids on the face
 local ITEM_HEIGHT = 8 -- studs over the drum's top: the item's centre (it's FloatingItem's 13.5 studs)
 local LABEL_HEIGHT = 17.5 -- and the time's
+-- How long after its finish a lot's bids are kept (AuctionService's
+-- expiryOf): after that a player's losing bid can't be looked up, so the
+-- result can't say they didn't bid.
+local BIDS_KEPT = 7 * 86400
 
 local REFUSALS: { [string]: string } = {
 	closed = "This auction isn't taking bids.",
@@ -290,7 +294,7 @@ local function standing(phase: Phase, mine: any?): (string, Color3?)
 		if mine and mine.won then
 			return if mine.claimed then "You won · claimed" else "You won! Claim it here", GREEN
 		end
-		return if hasBid(mine) then "Your bid didn't win" else "", nil
+		return if hasBid(mine) then `Your bid {Tokens.grouped(mine.amount)} didn't win` else "", nil
 	end
 	if phase == "finishing" then
 		return if hasBid(mine) then "Picking the winners…" else "", nil
@@ -821,6 +825,11 @@ local function ResultPanel(props: any)
 		return nil
 	end
 	local status = standing(phaseOf(lot, props.now), mine)
+	if status ~= "" and hasBid(mine) and not mine.won then
+		status ..= `. Its {PointsConfig.name} are back in your balance.`
+	elseif status == "" and props.now < lot.finishAt + BIDS_KEPT then
+		status = "You didn't bid on this one."
+	end
 	return e(React.Fragment, nil, {
 		Ended = e(WindowText, {
 			text = "This auction has ended.",
@@ -828,7 +837,7 @@ local function ResultPanel(props: any)
 			height = 24,
 		}),
 		Standing = e(WindowText, {
-			text = if status ~= "" then status else "You didn't bid on this one.",
+			text = status,
 			style = Tokens.type.meta,
 			transparency = Tokens.alpha.textSoft,
 			position = UDim2.fromOffset(0, 28),
@@ -936,11 +945,19 @@ local function ItemPanel(props: any)
 				position = UDim2.fromOffset(0, skin.px(84)),
 				height = 18,
 			}),
+			-- What winning gets you over Wear (QA, 2026-12-11: "what's the
+			-- point, when anyone can wear it?").
+			Keep = e(WindowText, {
+				text = "Win it to keep it: it goes in your Roblox inventory, to wear anywhere on Roblox. Wear only tries it on here.",
+				style = Tokens.type.bodyStrong,
+				position = UDim2.fromOffset(0, skin.px(112)),
+				height = 50,
+			}),
 			Description = e(WindowText, {
 				text = description,
 				style = Tokens.type.hint,
-				position = UDim2.fromOffset(0, skin.px(116)),
-				height = 240,
+				position = UDim2.fromOffset(0, skin.px(172)),
+				height = 184,
 			}),
 		}),
 	})

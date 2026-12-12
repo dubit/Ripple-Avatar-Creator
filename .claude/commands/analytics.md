@@ -74,7 +74,7 @@ Use the query templates below. Replace `PROJECT.DATASET` with the values from `.
 
 ## Event Catalogue (Ripple Avatar Creator)
 
-Every custom event the game sends, with its params (all snake_case). Besides these, every controller action is logged as `controller_action` (`controller_name`, `action_name`) unless listed in `AnalyticsConfig.excludedActions` (currently `View` and `Track`, since navigation and recommendations log their own events), and every event carries the global dimensions above when they're enabled.
+Every custom event the game sends, with its params (all snake_case). Besides these, every controller action is logged as `controller_action` (`controller_name`, `action_name`) unless listed in `AnalyticsConfig.excludedActions` (currently `View`, `Monolith`, `Track` and `ShareRing`, since navigation, monoliths and recommendations log their own events), and every event carries the global dimensions above when they're enabled.
 
 | Area | Event | Params | Sent from |
 |------|-------|--------|-----------|
@@ -82,12 +82,13 @@ Every custom event the game sends, with its params (all snake_case). Besides the
 | Navigation | `tab_open` | `tab` (Catalogue / Stores / Outfits / Basket / Wearing), `from` (`world` or the previous root) | NavigationController |
 | | `screen_view` | `root`, `screen` (`home`, `item`, `store`, `storeSection`, `outfit`, `skin`), `depth` (breadcrumb levels) | NavigationController |
 | | `panel_close` | `root`, `depth` | NavigationController |
+| | `monolith_open` | `kind` (Auction / Points / Invites / ShareLink / Tasks), `tab` (`bid`, `bidders`, or `main`), `lot_id` (auction drums) | NavigationController |
 | Try-on | `try_on`, `take_off` | `item_id`, `item_kind` (Asset / Bundle), `item_type` | AvatarController |
 | | `reset` | (none) | AvatarController |
 | Basket | `basket_add`, `basket_remove` | `item_id`, `item_kind`, `item_type` (one event per item) | BasketController |
 | Favourites | `favourite`, `unfavourite` | `item_id`, `item_kind` | FavouritesController |
 | Purchase | `purchase_prompted` | `item_ids`, `item_count`, `store_code` | PurchaseController |
-| | `purchase_completed` | `item_ids`, `item_count`, `robux_spent`, `store_code` | PurchaseController |
+| | `purchase_completed` | `item_ids`, `item_count`, `robux_spent` (client-reported), `robux_price` (Roblox's prices as checked by the server), `store_code` | PurchaseController |
 | | `purchase_cancelled` | `item_count`, `reason` | PurchaseController |
 | Outfits | `outfit_save` | `outfit_id`, `item_count`, `replaced` (overwrite) | OutfitsController |
 | | `outfit_delete` | `outfit_id`, `item_count` | OutfitsController |
@@ -107,9 +108,23 @@ Every custom event the game sends, with its params (all snake_case). Besides the
 | | `rec_pick` | `trail_id`, `depth`, `item_id`, `reason`, `slot` (also logged as `try_on`) | RecommendationsController |
 | | `rec_back` | `trail_id`, `depth`, `undone` (false: the outfit had changed since, so only the ring went back) | RecommendationsController |
 | | `rec_close` | `trail_id`, `depth`, `rings` (shown), `picks`, `reason` (`tap`, `walk_away`, `respawn`) | RecommendationsController |
+| Points | `points_earned` | `source` (`purchase`, `group`, `notifications`, `referral`, …), `amount`, `balance` (after), `ref` (item key, referred user id, …) | PointsService |
+| | `points_spent` | `source` (`auction`), `amount`, `balance`, `ref` (the lot's item name) | PointsService |
+| | `points_released` | `hold_id` (`lot:<lotId>`), `amount`: a bid's hold let go (outbid, lost or cancelled) | PointsService |
+| Auctions | `bid_placed` | `lot_id`, `amount`, `previous` (their bid before; 0 = first), `seconds_left` | AuctionsController |
+| | `bid_refused` | `lot_id`, `reason` (`low`, `raise`, `points`, `ended`, …) | AuctionsController |
+| | `bid_outbid` | `lot_id`, `amount`, `copies` (online players; offline ones get `auction_lost` at the end) | AuctionService |
+| | `auction_extended` | `lot_id`, `amount`, `seconds_left` (before), `added` (seconds) | AuctionService |
+| | `auction_won` | `lot_id`, `asset_id`, `amount`, `rank`, `copies`, `bidders`. Per lot, min/max `amount` are the lowest and top winning bids | AuctionService (settling server) |
+| | `auction_lost` | `lot_id`, `asset_id`, `amount`, `copies`, `bidders` | AuctionService (settling server) |
+| | `item_claim_prompted`, `item_claimed` | `lot_id`, `asset_id` | AuctionsController |
+| | `item_claim_refused` | `lot_id`, `reason` (`not won`, `not here`, `gone`, `try again`, `sold out`, `claimed`) | AuctionsController |
+| | `item_possible_leak` | `lot_id`, `asset_id` | AuctionsController |
 | World | `heatmap_summary`, `heatmap_cell`, `heatmap_presence` | see Heatmap Query | HeatmapService |
 
 When adding an event, add its row here in the same change.
+
+Points and auction events are sent for the user whether or not they're on the sending server (an auction settles, or a hold is released, while they're away). Those sent while they're not on it carry `offline = true` and none of the per-player dimensions.
 
 ## Query Templates
 

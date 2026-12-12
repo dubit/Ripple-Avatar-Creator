@@ -161,6 +161,9 @@ local STUDIO = RunService:IsStudio()
 local MEMORY_PREFIX = TestMode.memoryPrefix
 local TOPIC = "Auctions"
 local MAX_EXPIRY = 3888000 -- MemoryStore's longest (45 days)
+-- A lot's bids are kept this long after its finish: a loser's result can
+-- show what they bid until then. (Winners are in the lot's result, for good.)
+local BIDS_KEPT = 7 * 86400
 local PAGE = 200 -- GetRangeAsync's most per call
 local AMOUNT_CEILING = 1e12
 local SETTLE_LOCK = 300 -- seconds a settling server holds the lot
@@ -210,6 +213,21 @@ local placedSeq: { [string]: { [number]: number } } = {}
 -- lot -> user -> the amount whose hold was released here
 local released: { [string]: { [number]: number } } = {}
 
+-- Lazy, like AbstractController (avoids a load-order dependency). For the
+-- user whether or not they're on this server.
+local analytics: any = nil
+local function track(userId: number, eventName: string, params: { [string]: any })
+	if analytics == nil then
+		local ok, service = pcall(function()
+			return require(ServerScriptService.services.framework.AnalyticsService)
+		end)
+		analytics = if ok then service else false
+	end
+	if analytics and analytics.isEnabled then
+		analytics:trackUserEvent(userId, eventName, params)
+	end
+end
+
 local function holdIdOf(lotId: string): string
 	return "lot:" .. lotId
 end
@@ -223,7 +241,7 @@ local function viewsOf(lotId: string): MemoryStoreHashMap
 end
 
 local function expiryOf(lot: Lot): number
-	return math.clamp(lot.finishAt - os.time() + 7 * 86400, 600, MAX_EXPIRY)
+	return math.clamp(lot.finishAt - os.time() + BIDS_KEPT, 600, MAX_EXPIRY)
 end
 
 -- Highest amount first, then earliest: a string, so neither part loses
@@ -555,6 +573,7 @@ local function standing(player: Player, lot: Lot)
 	if released[lot.id][userId] ~= mine.amount then
 		released[lot.id][userId] = mine.amount
 		task.spawn(PointsService.release, userId, holdIdOf(lot.id))
+		track(userId, "bid_outbid", { lot_id = lot.id, amount = mine.amount, copies = lot.copies })
 	end
 end
 
@@ -593,8 +612,27 @@ local function refreshPlayerBid(player: Player, lot: Lot)
 			end
 		end
 		local claim = if won then AuctionService.claimState(lot.id, player.UserId) else nil
-		if won or model.bids[lot.id] then
-			model:set(lot.id, { amount = if won then amount else (model.bids[lot.id] and model.bids[lot.id].amount or 0), winning = false, won = won, claimed = claim == "claimed", rank = rank })
+		if not won and not model.bids[lot.id] and os.time() < lot.finishAt + BIDS_KEPT then
+			-- Not a winner, and no bid seen on this server (placed on another,
+			-- or before they left): their losing bid, if the lot's bids are
+			-- still kept (expiryOf), so the result doesn't say they never bid.
+			local ok, value = pcall(function()
+				return bidsOf(lot.id):GetAsync(tostring(player.UserId))
+			end)
+			if not ok then
+				warn(`[AuctionService] couldn't read {player.Name}'s bid on ended lot {lot.id}: {value}`)
+			elseif type(value) == "table" and type(value.amount) == "number" then
+				amount = value.amount
+			end
+		end
+		if won or amount > 0 or model.bids[lot.id] then
+			model:set(lot.id, {
+				amount = if won or amount > 0 then amount else model.bids[lot.id].amount,
+				winning = false,
+				won = won,
+				claimed = claim == "claimed",
+				rank = rank,
+			})
 		end
 		return
 	end
@@ -958,13 +996,16 @@ local function ensureDrums()
 	end
 end
 
--- Releases every bid's hold on a lot (after settling or cancelling).
-local function releaseAll(lot: Lot, except: { [number]: boolean })
-	for _, bid in allBids(lot.id) do
+-- Releases every bid's hold on a lot (after settling or cancelling); the
+-- bids it read.
+local function releaseAll(lot: Lot, except: { [number]: boolean }): { Bid }
+	local bids = allBids(lot.id)
+	for _, bid in bids do
 		if not except[bid.userId] then
 			PointsService.release(bid.userId, holdIdOf(lot.id))
 		end
 	end
+	return bids
 end
 
 function AuctionService.cancel(lotId: string): string?
@@ -1059,6 +1100,11 @@ function AuctionService.lot(lotId: string): Lot?
 	return lots[lotId]
 end
 
+-- A lot's finish as this server last saw it (anti-sniping may have moved it).
+function AuctionService.finishOf(lot: Lot): number
+	return finishOf(lot)
+end
+
 -- ===== Bidding =====
 
 function AuctionService.bid(player: Player, lotId: string, amount: any): (boolean, string?, number?)
@@ -1139,11 +1185,16 @@ function AuctionService.bid(player: Player, lotId: string, amount: any): (boolea
 	-- Anti-sniping.
 	if finishAt - now <= AuctionConfig.snipeWindow then
 		pcall(function()
+			local before = nil
 			local newFinish = live:UpdateAsync(lotId, function(old: any)
 				local current = if type(old) == "number" then old else lot.finishAt
+				before = current
 				return math.max(current, now + AuctionConfig.snipeExtend)
 			end, expiryOf(lot))
 			finishes[lotId] = newFinish
+			if before and newFinish > before then
+				track(userId, "auction_extended", { lot_id = lotId, amount = amount, seconds_left = before - now, added = newFinish - before })
+			end
 		end)
 	end
 
@@ -1262,8 +1313,19 @@ local function settle(lot: Lot)
 		settling[lot.id] = nil
 		return -- the lock expires; the next try finds the same winners already paid
 	end
-	releaseAll(lot, paid)
+	local everyone = releaseAll(lot, paid)
 	task.delay(SWEEP_AFTER, releaseAll, lot, paid)
+	-- Outcomes, here only (this server holds the settle lock), for everyone
+	-- who bid, here or not.
+	local bidders = (result :: any).bidders or #everyone
+	for rank, winner in result.winners do
+		track(winner.userId, "auction_won", { lot_id = lot.id, asset_id = lot.assetId, amount = winner.amount, rank = rank, copies = lot.copies, bidders = bidders })
+	end
+	for _, bid in everyone do
+		if not paid[bid.userId] then
+			track(bid.userId, "auction_lost", { lot_id = lot.id, asset_id = lot.assetId, amount = bid.amount, copies = lot.copies, bidders = bidders })
+		end
+	end
 	fresh.result = result
 	lots[lot.id] = fresh
 	keeping[lot.id] = nil

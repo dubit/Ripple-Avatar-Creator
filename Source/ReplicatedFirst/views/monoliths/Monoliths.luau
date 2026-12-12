@@ -422,6 +422,13 @@ local function Monoliths()
 			windowTab = tab,
 			windowOpened = opened,
 			openWindow = function(which: string?)
+				-- Analytics only (NavigationController's monolith_open).
+				local lot = monolith:GetAttribute("LotId")
+				Network.Intent.Navigation:FireServer(Network.Actions.Navigation.Monolith, {
+					kind = monolith:GetAttribute("Kind"),
+					tab = which,
+					lot = if type(lot) == "string" then lot else nil,
+				})
 				setOpen(monolith)
 				setTab(which)
 				setOpened(function(count: number)

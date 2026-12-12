@@ -43,8 +43,11 @@
 	can be prompted by a client (vodafone's SPEC), so leaks are measured,
 	not blocked.
 
-	Analytics: bid_placed (lot, amount), bid_refused (lot, reason),
-	item_claim_prompted, item_claimed, item_possible_leak.
+	Analytics: bid_placed (lot, amount, previous: their bid before (0:
+	first), seconds_left), bid_refused (lot, reason), item_claim_prompted,
+	item_claimed, item_claim_refused (lot, reason), item_possible_leak.
+	(Outcomes, outbids and extensions are AuctionService's; points,
+	PointsService's.)
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -113,9 +116,18 @@ local function bid(player: Player, lotId: any, amount: any): any
 	if not allowed(player) then
 		return { ok = false, error = "busy" }
 	end
+	local model = BidsModel.get(tostring(player.UserId))
+	local before = model and model.bids[lotId]
+	local previous = if before then before.amount else 0
 	local ok, why, minimum = AuctionService.bid(player, lotId, amount)
 	if ok then
-		track(player, "bid_placed", { lot_id = lotId, amount = amount })
+		local lot = AuctionService.lot(lotId)
+		track(player, "bid_placed", {
+			lot_id = lotId,
+			amount = amount,
+			previous = previous,
+			seconds_left = if lot then math.max(0, AuctionService.finishOf(lot) - os.time()) else nil,
+		})
 		return { ok = true }
 	end
 	track(player, "bid_refused", { lot_id = lotId, reason = why })
@@ -180,7 +192,7 @@ local function markClaimed(player: Player, lotId: string)
 	end
 end
 
-local function claim(player: Player, lotId: any): any
+local function tryClaim(player: Player, lotId: any): any
 	if type(lotId) ~= "string" or #lotId > 16 then
 		return { ok = false, error = "not won" }
 	end
@@ -249,6 +261,14 @@ local function claim(player: Player, lotId: any): any
 	end
 	track(player, "item_claim_prompted", { lot_id = lotId, asset_id = lot.assetId })
 	return { ok = true }
+end
+
+local function claim(player: Player, lotId: any): any
+	local answer = tryClaim(player, lotId)
+	if not answer.ok and answer.error ~= "busy" then
+		track(player, "item_claim_refused", { lot_id = if type(lotId) == "string" then string.sub(lotId, 1, 16) else nil, reason = answer.error })
+	end
+	return answer
 end
 
 -- A lot (on the list) whose item this is, if any.

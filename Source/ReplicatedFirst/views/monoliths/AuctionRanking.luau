@@ -115,7 +115,11 @@ local function CutLine(props: { copies: number, order: number })
 		Label = e("TextLabel", {
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.fromScale(0.5, 0.5),
-			Size = UDim2.fromOffset(skin.px(190), skin.px(20)),
+			-- Sized to its text, and over the line (which otherwise ran
+			-- through the text: QA, 2026-12-11).
+			Size = UDim2.fromOffset(0, skin.px(20)),
+			AutomaticSize = Enum.AutomaticSize.X,
+			ZIndex = 2,
 			BackgroundColor3 = Tokens.color.accent,
 			Text = `Top {Tokens.grouped(props.copies)} win · below misses out`,
 			TextSize = skin.px(12),
@@ -123,6 +127,7 @@ local function CutLine(props: { copies: number, order: number })
 			TextColor3 = Tokens.color.black,
 		}, {
 			Corner = e("UICorner", { CornerRadius = UDim.new(0.5, 0) }),
+			Padding = e("UIPadding", { PaddingLeft = UDim.new(0, skin.px(12)), PaddingRight = UDim.new(0, skin.px(12)) }),
 		}),
 	})
 end

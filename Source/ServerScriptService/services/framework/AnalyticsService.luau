@@ -22,6 +22,7 @@
 
 local HttpService = game:GetService("HttpService")
 local LocalizationService = game:GetService("LocalizationService")
+local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local ServerScriptService = game:GetService("ServerScriptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -268,13 +269,15 @@ local function startFlushLoop()
 	end)
 end
 
--- Queue an event for a player
-local function queueEvent(player: Player, eventName: string, params: { [string]: any }?)
+-- Queue an event for a user: `player` when they're in this server (its
+-- dimensions are stamped), nil when they aren't (no dimensions; the event
+-- says `offline = true`).
+local function queueEvent(userId: number, player: Player?, eventName: string, params: { [string]: any }?)
 	if not AnalyticsService.isEnabled then
 		return
 	end
 
-	local clientId = hashUserId(player.UserId)
+	local clientId = hashUserId(userId)
 
 	local now = DateTime.now()
 	local timestampMs = now.UnixTimestampMillis
@@ -291,12 +294,15 @@ local function queueEvent(player: Player, eventName: string, params: { [string]:
 	if TestMode.on then
 		eventParams.test_mode = true
 	end
+	if not player then
+		eventParams.offline = true
+	end
 
 	-- Always-stamp dimensions (experiment cohorts): resolved for every event
 	-- except genuinely aggregate ones (see ALWAYS_STAMP_EXCLUDED_EVENTS). Fetchers
 	-- are deterministic and don't depend on model hydration, so this is safe on
 	-- pre-hydration events like player_join. nil results are omitted.
-	if not ALWAYS_STAMP_EXCLUDED_EVENTS[eventName] then
+	if player and not ALWAYS_STAMP_EXCLUDED_EVENTS[eventName] then
 		for _, key in alwaysDimensionKeys do
 			local fetcher = dimensionFetchers[key]
 			if fetcher then
@@ -314,7 +320,7 @@ local function queueEvent(player: Player, eventName: string, params: { [string]:
 	-- Stamp configured global dimensions (e.g. basket_count, worn_count) onto the event, except
 	-- aggregate / pre-hydration events. Each fetcher reads the current model
 	-- value; nil results are omitted (model not ready / absent).
-	if not GLOBAL_PARAM_EXCLUDED_EVENTS[eventName] then
+	if player and not GLOBAL_PARAM_EXCLUDED_EVENTS[eventName] then
 		for _, key in globalParamKeys do
 			local fetcher = dimensionFetchers[key]
 			if fetcher then
@@ -338,7 +344,7 @@ local function queueEvent(player: Player, eventName: string, params: { [string]:
 	})
 
 	if config.debug then
-		print(string.format("[AnalyticsService] Queued event '%s' for player %s (queue size: %d)", eventName, player.Name, #eventQueue))
+		print(string.format("[AnalyticsService] Queued event '%s' for player %s (queue size: %d)", eventName, if player then player.Name else `user {userId} (offline)`, #eventQueue))
 	end
 
 	-- Auto-flush if this player's events hit the batch limit
@@ -487,7 +493,14 @@ end
 
 -- Track a custom event
 function AnalyticsService:trackEvent(player: Player, eventName: string, params: { [string]: any }?)
-	queueEvent(player, eventName, params)
+	queueEvent(player.UserId, player, eventName, params)
+end
+
+-- Track a custom event for a user who may not be in this server (an auction
+-- settled or a hold released while they're away, or they're on another
+-- server): with this server's dimensions for them if they're here.
+function AnalyticsService:trackUserEvent(userId: number, eventName: string, params: { [string]: any }?)
+	queueEvent(userId, Players:GetPlayerByUserId(userId), eventName, params)
 end
 
 -- Track a controller action (called automatically by AbstractController)
@@ -496,7 +509,7 @@ function AnalyticsService:trackControllerAction(player: Player, controllerName: 
 	if excludedActionSet[actionName] then
 		return
 	end
-	queueEvent(player, "controller_action", {
+	queueEvent(player.UserId, player, "controller_action", {
 		controller_name = controllerName,
 		action_name = actionName,
 	})
@@ -504,7 +517,7 @@ end
 
 -- Track player join
 function AnalyticsService:trackPlayerJoin(player: Player)
-	queueEvent(player, "player_join", {})
+	queueEvent(player.UserId, player, "player_join", {})
 end
 
 -- Track player leave
@@ -513,7 +526,7 @@ function AnalyticsService:trackPlayerLeave(player: Player)
 	local joinTime = playerJoinTimes[clientId]
 	local sessionDuration = if joinTime then math.floor(os.clock() - joinTime) else 0
 
-	queueEvent(player, "player_leave", {
+	queueEvent(player.UserId, player, "player_leave", {
 		session_duration_seconds = sessionDuration,
 	})
 end
