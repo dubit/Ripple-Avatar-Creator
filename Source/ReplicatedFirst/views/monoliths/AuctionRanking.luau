@@ -177,9 +177,16 @@ local function AuctionRanking(props: { lot: any, userId: number })
 	end
 
 	local ended = lot.state == "ended"
-	local headline = if ended
-		then `{Tokens.grouped(lot.winners or 0)} winners · {Tokens.grouped(lot.bidders or 0)} bid`
-		else `{Tokens.grouped(lot.bidders or 0)} bidding · the top {Tokens.grouped(lot.copies)} win`
+	local bidders = lot.bidders or 0
+	local winners = lot.winners or 0
+	local function count(n: number, one: string, many: string): string
+		return `{Tokens.grouped(n)} {if n == 1 then one else many}`
+	end
+	local headline = if ended and bidders == 0
+		then "Nobody bid on this one."
+		elseif ended then `{count(winners, "winner", "winners")} · {count(bidders, "person", "people")} bid`
+		elseif bidders == 0 then `No bids yet · the top {Tokens.grouped(lot.copies)} win`
+		else `{count(bidders, "person", "people")} bidding · the top {Tokens.grouped(lot.copies)} win`
 	local mine = data and data.mine
 	local pages = if data then data.pages else 1
 	local atFirst = page <= 1
