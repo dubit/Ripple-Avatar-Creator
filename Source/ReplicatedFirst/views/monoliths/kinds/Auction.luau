@@ -592,10 +592,20 @@ function Auction.prompt(props: any): any
 	end
 	local phase = phaseOf(lot, props.now)
 	if bidding(phase) then
-		return { text = if hasBid(mine) then "Raise bid" else "Bid", run = props.openWindow }
+		return {
+			text = if hasBid(mine) then "Raise bid" else "Bid",
+			run = function()
+				props.openWindow()
+			end,
+		}
 	end
 	if phase == "ended" then
-		return { text = if mine and mine.won and not mine.claimed then "Claim" else "Results", run = props.openWindow }
+		return {
+			text = if mine and mine.won and not mine.claimed then "Claim" else "Results",
+			run = function()
+				props.openWindow()
+			end,
+		}
 	end
 	return nil
 end

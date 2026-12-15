@@ -113,7 +113,7 @@ Every custom event the game sends, with its params (all snake_case). Besides the
 | | `points_released` | `hold_id` (`lot:<lotId>`), `amount`: a bid's hold let go (outbid, lost or cancelled) | PointsService |
 | Auctions | `bid_placed` | `lot_id`, `amount`, `previous` (their bid before; 0 = first), `seconds_left` | AuctionsController |
 | | `bid_refused` | `lot_id`, `reason` (`low`, `raise`, `points`, `ended`, …) | AuctionsController |
-| | `bid_outbid` | `lot_id`, `amount`, `copies` (online players; offline ones get `auction_lost` at the end) | AuctionService |
+| | `bid_outbid` | `lot_id`, `amount`, `copies` (sent by the server of the bid that pushed them out, for everyone, from Tue 15 Dec 2026; before that only for players on the server that noticed, so away bidders only got `auction_lost` at the end; `offline = true`: not on that server) | AuctionService |
 | | `auction_extended` | `lot_id`, `amount`, `seconds_left` (before), `added` (seconds) | AuctionService |
 | | `auction_won` | `lot_id`, `asset_id`, `amount`, `rank`, `copies`, `bidders`. Per lot, min/max `amount` are the lowest and top winning bids | AuctionService (settling server) |
 | | `auction_lost` | `lot_id`, `asset_id`, `amount`, `copies`, `bidders` | AuctionService (settling server) |

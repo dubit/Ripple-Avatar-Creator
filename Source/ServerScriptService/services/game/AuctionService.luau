@@ -573,7 +573,7 @@ local function standing(player: Player, lot: Lot)
 	if released[lot.id][userId] ~= mine.amount then
 		released[lot.id][userId] = mine.amount
 		task.spawn(PointsService.release, userId, holdIdOf(lot.id))
-		track(userId, "bid_outbid", { lot_id = lot.id, amount = mine.amount, copies = lot.copies })
+		-- (bid_outbid is recorded by the outbidding bid's server, in bid.)
 	end
 end
 
@@ -1210,6 +1210,7 @@ function AuctionService.bid(player: Player, lotId: string, amount: any): (boolea
 
 	-- This server's ranking at once (the keeper's view follows): the bid
 	-- goes below any equal one (they were earlier).
+	local wasTop = firstOf(tops[lotId] or ranking, lot.copies)
 	local list = table.clone(tops[lotId] or ranking)
 	for index, bid in list do
 		if bid.userId == userId then
@@ -1226,6 +1227,21 @@ function AuctionService.bid(player: Player, lotId: string, amount: any): (boolea
 	end
 	table.insert(list, place, { userId = userId, amount = amount, at = at })
 	tops[lotId] = list
+	-- Analytics: whoever this bid pushed out of the winners, recorded here
+	-- once, wherever they are (offline = not on this server; QA, Mon 14
+	-- Dec: an away bidder's being outbid only showed as auction_lost at
+	-- the end). Their hold is still released by their standing (or on
+	-- their return, or at settling), not here. A bid that crossed another
+	-- for the last place and loses it to the keeper's view isn't recorded.
+	local nowTop: { [number]: boolean } = {}
+	for _, bid in firstOf(list, lot.copies) do
+		nowTop[bid.userId] = true
+	end
+	for _, bid in wasTop do
+		if bid.userId ~= userId and not nowTop[bid.userId] then
+			track(bid.userId, "bid_outbid", { lot_id = lotId, amount = bid.amount, copies = lot.copies })
+		end
+	end
 	if stats then
 		local seen = known[lotId]
 		known[lotId] = {

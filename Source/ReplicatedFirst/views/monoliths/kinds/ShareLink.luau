@@ -81,7 +81,12 @@ function ShareLink.face(props: any): any
 end
 
 function ShareLink.prompt(props: any): any
-	return { text = "Copy link", run = props.openWindow }
+	return {
+		text = "Copy link",
+		run = function()
+			props.openWindow()
+		end,
+	}
 end
 
 local function LinkWindow(props: any)
