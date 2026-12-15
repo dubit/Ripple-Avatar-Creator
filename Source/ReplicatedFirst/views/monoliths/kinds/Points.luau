@@ -104,7 +104,12 @@ function Points.face(props: any): any
 end
 
 function Points.prompt(props: any): any
-	return { text = "History", run = props.openWindow }
+	return {
+		text = "History",
+		run = function()
+			props.openWindow()
+		end,
+	}
 end
 
 local function HistoryWindow(props: any)
