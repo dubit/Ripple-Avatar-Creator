@@ -51,8 +51,9 @@
 	                      leaving out context.exclude (everything shown on
 	                      the trail, promoted Ripple items too)
 	  canFill(context, pool, least)
-	                      whether more() would find at least `least` items
-	                      (no yield: ownership not yet known counts as fine)
+	                      (yields) whether more() would find at least `least`
+	                      items: the next ring's items are checked for
+	                      ownership first, as more() would, so it's exact
 	  rows(contexts, tab, count)
 	                      (yields) the catalogue's recommendation rows, all
 	                      in one request ("RecommendRows"), limited to a
@@ -102,8 +103,9 @@ export type Context = {
 
 local Recommender = {}
 
-local ENGINE_ASK = 20 -- how many to ask for; the ring takes the first that fit, and
--- Ripple items further down can be promoted into it (20: the engine's developer, 2026-12-01)
+local ENGINE_ASK = 40 -- how many to ask for; the ring takes the first that fit, and
+-- Ripple items further down can be promoted into it. 40 (was 20, the engine's developer,
+-- 2026-12-01): the ring's Skip pad takes further rings from the same answer (user, 2026-12-16)
 local ROW_CHECK = 16 -- a row's first items checked for ownership (the screen shows 12 after dropping worn / repeats)
 local OWNED_ROUNDS = 4
 -- Slots whose emptiness is sent (user, 2026-12-01): an outfit without one
@@ -649,9 +651,19 @@ function Recommender.more(context: Context, pool: Pool): ({ Recommendation }?, b
 	return ringFrom(context, pool)
 end
 
--- Whether more() would have at least `least` items for this context.
+-- (yields) Whether more() would have at least `least` items for this
+-- context: fitted and checked for ownership the way more() does it (the
+-- answers are kept, so more() then needn't ask again).
 function Recommender.canFill(context: Context, pool: Pool, least: number): boolean
-	return #fitRing(context, pool.candidates, nil, notOwned) >= least
+	local list = fitRing(context, pool.candidates, nil, notOwned)
+	for _ = 1, OWNED_ROUNDS do
+		local todo = unchecked(list, #list)
+		if #todo == 0 or not checkOwned(todo) then
+			break
+		end
+		list = fitRing(context, pool.candidates, nil, notOwned)
+	end
+	return #list >= least
 end
 
 -- The catalogue's recommendation rows (CatalogueScreen): every row in one

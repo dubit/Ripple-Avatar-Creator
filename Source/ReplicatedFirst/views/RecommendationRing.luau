@@ -39,8 +39,9 @@
 	    opens the next ring round the player, filled from the rest of the
 	    same engine answer (Recommender.more: no new request; nothing shown
 	    on the trail comes back, promoted Ripple items included). Same basis,
-	    same back pad. It's only there while that answer can fill another
-	    SKIP_LEAST items, so the 20 the engine sends last two or three skips.
+	    same back pad. It's only there while that answer can fill a whole
+	    ring more, so no ring it opens is short (the engine sends 40:
+	    Recommender ENGINE_ASK).
 	    The first ring has it opposite where the player is looking (6 items
 	    and Skip); a ring with a back pad has it beside the back pad (back,
 	    5 items, Skip)
@@ -119,7 +120,6 @@ local MODEL_POP = 0.4 -- seconds for a model to grow in / out
 local GLOW_SPREAD = 1.3 -- the glow image is this much wider than the pad (its ring sits at 78%)
 local GLOW_BRIGHTNESS = 2.5
 local RING_IDLE = 0.15 -- the ring's ImageTransparency at rest (0 while you stand on it)
-local SKIP_LEAST = 3 -- Skip shows only if the engine's answer has this many more items for the next ring
 
 -- Glow colour per ItemColour bucket: tuned to glow, not the raw swatches.
 local GLOW: { [string]: Color3 } = {
@@ -821,18 +821,31 @@ local function RecommendationRing(props: Props)
 					growPad(pad, (index - 1) * 0.04)
 				end
 			end
-			-- Skip shows once the items are in, if the answer has more.
+			-- Skip shows once the items are in, if the answer has a whole
+			-- ring more (checking that may ask about ownership: in the
+			-- background).
 			local function offerSkip()
 				local pad = skipPad
 				if not pad then
 					return
 				end
 				local pool, asked = entry.pool, entry.context
-				if pool and asked and Recommender.canFill({ basis = asked.basis, worn = asked.worn, exclude = shown, count = #newPads }, pool, SKIP_LEAST) then
-					fillSkip(pad, #newPads * 0.05)
-				else
+				if not pool or not asked then
 					emptyPad(pad)
+					return
 				end
+				local exclude = table.clone(shown)
+				task.spawn(function()
+					local more = Recommender.canFill({ basis = asked.basis, worn = asked.worn, exclude = exclude, count = #newPads }, pool, #newPads)
+					if ring ~= current or closed then
+						return
+					end
+					if more then
+						fillSkip(pad, 0)
+					else
+						emptyPad(pad)
+					end
+				end)
 			end
 
 			-- New items: the ones this entry already has (coming back to it),

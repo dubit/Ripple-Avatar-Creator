@@ -149,7 +149,7 @@ local MAX_COUNT_ASKED = 50
 -- How many the engine is asked for (the engine's developer, 2026-12-01):
 -- a ring's worth and a row's worth, with room for the ones the game leaves
 -- out (worn, owned, off sale, already shown).
-local RING_ASK = 20
+local RING_ASK = 40 -- (was 20) the ring's Skip pad takes further rings from one answer
 local ROW_ASK = 24
 local MAX_EMPTY_TYPES = 30
 local MAX_OWNED_CHECK = 24
