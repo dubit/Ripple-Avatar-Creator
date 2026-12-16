@@ -35,6 +35,15 @@
 	  · the back pad undoes that outfit change and brings back the previous
 	    ring (the same items) round the player. If the outfit has changed some
 	    other way since (the HUD), nothing is undone: it only goes back a ring
+	  · one pad is Skip (user, 2026-12-16): walking onto it wears nothing and
+	    opens the next ring round the player, filled from the rest of the
+	    same engine answer (Recommender.more: no new request; nothing shown
+	    on the trail comes back, promoted Ripple items included). Same basis,
+	    same back pad. It's only there while that answer can fill another
+	    SKIP_LEAST items, so the 20 the engine sends last two or three skips.
+	    The first ring has it opposite where the player is looking (6 items
+	    and Skip); a ring with a back pad has it beside the back pad (back,
+	    5 items, Skip)
 	  · nothing is recommended twice on one trail
 	  · if the outfit changes some other way while a ring is up (taking
 	    something off in the HUD, say), that ring's items are recommended
@@ -49,9 +58,9 @@
 	    respawning or `open` going false closes it
 	  · in and out with motion (cards pop / shrink, models grow / shrink)
 
-	Analytics: each ring shown, pick, back and close is reported to
+	Analytics: each ring shown, pick, back, skip and close is reported to
 	RecommendationsController (rec_open / rec_ring / rec_pick / rec_back /
-	rec_close), the feedback the external engine will learn from.
+	rec_skip / rec_close), the feedback the external engine will learn from.
 
 	Props:
 	  open      whether the ring is showing
@@ -110,6 +119,7 @@ local MODEL_POP = 0.4 -- seconds for a model to grow in / out
 local GLOW_SPREAD = 1.3 -- the glow image is this much wider than the pad (its ring sits at 78%)
 local GLOW_BRIGHTNESS = 2.5
 local RING_IDLE = 0.15 -- the ring's ImageTransparency at rest (0 while you stand on it)
+local SKIP_LEAST = 3 -- Skip shows only if the engine's answer has this many more items for the next ring
 
 -- Glow colour per ItemColour bucket: tuned to glow, not the raw swatches.
 local GLOW: { [string]: Color3 } = {
@@ -143,6 +153,7 @@ type Pad = {
 	reason: string?, -- why the recommender chose it
 	slot: number?, -- its place among the ring's new items (1..)
 	back: boolean, -- the back pad
+	skip: boolean?, -- the Skip pad
 	dwell: number, -- seconds stood on it
 	model: Model?, -- the item's 3D model, once built
 	fit: number, -- the model's scale that fits it in ring.modelSize
@@ -175,6 +186,9 @@ type Entry = {
 	wornAfter: string?, -- the outfit just after that item went on (to guard Undo)
 	basedOn: string?, -- the outfit its items were recommended for
 	from: Vector3?, -- the direction its back pad was put in
+	pool: Recommender.Pool?, -- the engine's whole answer for it (Skip takes the next ring from it)
+	context: { basis: { Item }, worn: { Item } }?, -- what it was asked with
+	page: number?, -- which ring of that answer is showing (1 + skips)
 }
 
 local trails = 0 -- numbers each trail (rec_* trail_id)
@@ -422,7 +436,7 @@ end
 -- Which GLOW colour a pad shows now.
 local function glowKeyOf(pad: Pad): string
 	local item = pad.item
-	if pad.back then
+	if pad.back or pad.skip then
 		return "Back"
 	elseif not item or item.colour == "" then
 		return "Pending"
@@ -628,6 +642,37 @@ local function fillPad(pad: Pad, item: Item, delay: number, onShown: (() -> ())?
 	end)
 end
 
+-- The Skip pad: no item, a plain "Skip →" label where a model would be,
+-- and a white floor ring.
+local function fillSkip(pad: Pad, delay: number)
+	pad.skip = true
+	TweenService:Create(pad.ringImage, SHRINK, { ImageTransparency = RING_IDLE }):Play()
+	task.delay(delay, function()
+		if not pad.part.Parent then
+			return
+		end
+		if pad.orb and not pad.orb.endAt then
+			pad.orb.endAt = os.clock()
+		end
+		pad.shown = true
+		TweenService:Create(pad.ringImage, GROW, { Size = UDim2.fromScale(1, 1) }):Play()
+		local backing = pad.thumb.Parent :: Frame
+		backing.BackgroundTransparency = 1
+		pad.thumb.Visible = false
+		pad.label.Visible = true
+		pad.label.Text = "Skip →"
+		pad.label.Position = UDim2.fromScale(0.5, 1)
+		pad.label.Size = UDim2.fromScale(1, 1)
+		pad.label.TextColor3 = Tokens.color.white
+		pad.label.TextStrokeTransparency = 0.4
+		-- Bigger than the back pad's label: with no model, the words are all
+		-- there is to see from across the ring.
+		pad.card.StudsOffsetWorldSpace = Vector3.new(0, RING.modelHeight, 0)
+		pad.card.Size = UDim2.fromScale(0, 0)
+		TweenService:Create(pad.card, GROW, { Size = UDim2.fromScale(RING.cardSize * 1.4, 1.6) }):Play()
+	end)
+end
+
 -- A pad the ring has no item for: its orb goes, and it stays empty.
 local function emptyPad(pad: Pad)
 	pad.empty = true -- its orb may not have started yet (growPad)
@@ -756,6 +801,10 @@ local function RecommendationRing(props: Props)
 				start = if look.Magnitude > 0.01 then angleOf(look) else 0
 			end
 			local newPads: { Pad } = {}
+			-- Skip: beside the back pad, or (first ring) opposite the first pad,
+			-- which is where the player is looking.
+			local skipIndex = if entry.backItem then RING.count else 1 + math.floor(RING.count / 2)
+			local skipPad: Pad? = nil
 			for index = 1, RING.count do
 				local isBack = entry.backItem ~= nil and index == 1
 				local spot = padPosition(centre, start + (index - 1) * step, ignore)
@@ -764,10 +813,25 @@ local function RecommendationRing(props: Props)
 					table.insert(current.pads, pad)
 					if isBack then
 						fillPad(pad, entry.backItem :: Item, 0)
+					elseif index == skipIndex then
+						skipPad = pad
 					else
 						table.insert(newPads, pad)
 					end
 					growPad(pad, (index - 1) * 0.04)
+				end
+			end
+			-- Skip shows once the items are in, if the answer has more.
+			local function offerSkip()
+				local pad = skipPad
+				if not pad then
+					return
+				end
+				local pool, asked = entry.pool, entry.context
+				if pool and asked and Recommender.canFill({ basis = asked.basis, worn = asked.worn, exclude = shown, count = #newPads }, pool, SKIP_LEAST) then
+					fillSkip(pad, #newPads * 0.05)
+				else
+					emptyPad(pad)
 				end
 			end
 
@@ -796,6 +860,7 @@ local function RecommendationRing(props: Props)
 					back_id = if back then back.id else 0,
 					revisit = revisit,
 					fallback = fallback,
+					page = entry.page or 1,
 				}
 				for index, item in items do
 					params["item_" .. index] = item.id
@@ -812,6 +877,7 @@ local function RecommendationRing(props: Props)
 						emptyPad(pad)
 					end
 				end
+				offerSkip()
 				share(current)
 			end
 			if entry.items then
@@ -820,20 +886,29 @@ local function RecommendationRing(props: Props)
 				task.spawn(function()
 					askedAt = os.clock()
 					entry.basedOn = signature(latest.current.wornIds)
-					local worn = itemsFor(latest.current.wornIds)
-					local basis = worn
-					if entry.backItem then
-						basis = { entry.backItem :: Item }
-						if not table.find(latest.current.wornIds, (entry.backItem :: Item).id) then
-							table.insert(worn, entry.backItem :: Item) -- the pick may not have landed yet
+					local list: { Recommender.Recommendation }?, fallback: boolean, why: string?
+					local pool, asked = entry.pool, entry.context
+					if pool and asked and (entry.page or 1) > 1 then
+						-- Skipped to: the next ring from the same answer.
+						list, fallback, why = Recommender.more({ basis = asked.basis, worn = asked.worn, exclude = shown, count = #newPads }, pool)
+					else
+						local worn = itemsFor(latest.current.wornIds)
+						local basis = worn
+						if entry.backItem then
+							basis = { entry.backItem :: Item }
+							if not table.find(latest.current.wornIds, (entry.backItem :: Item).id) then
+								table.insert(worn, entry.backItem :: Item) -- the pick may not have landed yet
+							end
 						end
+						entry.context = { basis = basis, worn = worn }
+						entry.page = 1
+						list, fallback, why, entry.pool = Recommender.recommend({
+							basis = basis,
+							worn = worn,
+							exclude = shown,
+							count = #newPads,
+						})
 					end
-					local list, fallback, why = Recommender.recommend({
-						basis = basis,
-						worn = worn,
-						exclude = shown,
-						count = #newPads,
-					})
 					if ring ~= current or closed then
 						return
 					end
@@ -842,6 +917,9 @@ local function RecommendationRing(props: Props)
 						-- remember it (coming back here asks again).
 						entry.basedOn = nil
 						failRing(newPads, why or "Engine failed")
+						if skipPad then
+							emptyPad(skipPad)
+						end
 						share(current) -- the back pad, if any
 						return
 					end
@@ -895,6 +973,21 @@ local function RecommendationRing(props: Props)
 			picked = item
 			local entry: Entry = { backItem = item }
 			table.insert(trail, entry)
+			local position = rootPosition() or pad.part.Position
+			replaceRing(entry, flat(oldCentre - position))
+		end
+
+		-- Skip: nothing worn; the next ring of the same answer opens round
+		-- the player, with the same back pad (if any).
+		local function skip(pad: Pad)
+			local entry = trail[#trail]
+			local oldCentre = (ring :: Ring).centre
+			report("rec_skip", { trail_id = trailId, depth = #trail, page = entry.page or 1 })
+			Sounds.play("open")
+			entry.page = (entry.page or 1) + 1
+			entry.items = nil
+			entry.reasons = nil
+			entry.fallback = nil
 			local position = rootPosition() or pad.part.Position
 			replaceRing(entry, flat(oldCentre - position))
 		end
@@ -964,6 +1057,8 @@ local function RecommendationRing(props: Props)
 				top.items = nil
 				top.reasons = nil
 				top.fallback = nil
+				top.pool = nil -- a new outfit: a new answer, from its first ring
+				top.page = nil
 				replaceRing(top, top.from)
 				return
 			end
@@ -980,6 +1075,8 @@ local function RecommendationRing(props: Props)
 					pad.dwell = 0
 					if pad.back then
 						goBack()
+					elseif pad.skip then
+						skip(pad)
 					else
 						pick(pad)
 					end

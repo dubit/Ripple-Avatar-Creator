@@ -70,18 +70,23 @@
 	worn_with…).
 		rec_open    { outfit_size }      the ring opened (tapping yourself)
 		rec_ring    { trail_id, depth, basis_id, back_id, revisit, fallback?,
-		              item_1..item_7, reason_1..reason_7 }
+		              page?, item_1..item_7, reason_1..reason_7 }
 		                                 a ring was shown: its new items in
 		                                 order and why each was chosen;
 		                                 basis_id 0 = the whole outfit;
 		                                 back_id 0 = no back pad; revisit =
 		                                 shown again by going back; fallback
-		                                 = the engine padded it. A ring the
+		                                 = the engine padded it; page = which
+		                                 ring of one engine answer (1, then
+		                                 2, 3… after skips). A ring the
 		                                 engine failed is not reported
 		rec_pick    { trail_id, depth, item_id, reason, slot }
 		                                 an item was walked onto (also
 		                                 logged as try_on)
 		rec_back    { trail_id, depth, undone }   the back pad was used
+		rec_skip    { trail_id, depth, page }   the Skip pad was used on that
+		                                 page: nothing worn, the next ring
+		                                 comes from the same engine answer
 		rec_others_pick { item_id, back }  an item in another player's ring
 		                                 was tapped and put on (back: it
 		                                 was their back pad's ghost)
@@ -121,6 +126,7 @@ export type RecommendationsController = typeof(setmetatable({}, RecommendationsC
 local MAX_ITEMS = 7
 local MAX_DEPTH = 500
 local MAX_COUNT = 10000
+local MAX_PAGES = 20 -- rings from one engine answer (Skip): 20 items last a few
 -- A reason: whatever the engine says (bought_with, worn_with…), a short
 -- snake_case word.
 local function isReason(value: any): boolean
@@ -252,6 +258,12 @@ local HANDLERS: { [string]: (Player, any) -> () } = {
 			end
 			params.fallback = raw.fallback
 		end
+		if raw.page ~= nil then
+			if not isInt(raw.page, 1, MAX_PAGES) then
+				return
+			end
+			params.page = raw.page
+		end
 		for index = 1, MAX_ITEMS do
 			local id, reason = raw["item_" .. index], raw["reason_" .. index]
 			if id == nil and reason == nil then
@@ -279,6 +291,11 @@ local HANDLERS: { [string]: (Player, any) -> () } = {
 	rec_others_pick = function(player, raw)
 		if isId(raw.item_id) and type(raw.back) == "boolean" then
 			track(player, "rec_others_pick", { item_id = raw.item_id, back = raw.back })
+		end
+	end,
+	rec_skip = function(player, raw)
+		if trailOk(raw) and isInt(raw.page, 1, MAX_PAGES) then
+			track(player, "rec_skip", { trail_id = raw.trail_id, depth = raw.depth, page = raw.page })
 		end
 	end,
 	rec_back = function(player, raw)

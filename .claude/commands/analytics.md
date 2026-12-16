@@ -104,9 +104,10 @@ Every custom event the game sends, with its params (all snake_case). Besides the
 | | `store_open`, `store_share` | `code`, `own` | StoresController |
 | | `store_favourite` | `code`, `on` | StoresController |
 | Recommendations | `rec_open` | `outfit_size` (items worn) | RecommendationsController |
-| | `rec_ring` | `trail_id`, `depth` (1 = first ring), `basis_id` (0 = the whole outfit), `back_id` (0 = no back pad), `revisit` (shown again by going back), `item_1`..`item_7`, `reason_1`..`reason_7` (`creator`, `complete`, `style`, `wildcard`, `fill`). Item ids: asset id, or bundle id negated | RecommendationsController |
+| | `rec_ring` | `trail_id`, `depth` (1 = first ring), `basis_id` (0 = the whole outfit), `back_id` (0 = no back pad), `revisit` (shown again by going back), `page` (which ring of one engine answer: 1, then 2, 3… after skips), `item_1`..`item_7`, `reason_1`..`reason_7` (`creator`, `complete`, `style`, `wildcard`, `fill`). Item ids: asset id, or bundle id negated | RecommendationsController |
 | | `rec_pick` | `trail_id`, `depth`, `item_id`, `reason`, `slot` (also logged as `try_on`) | RecommendationsController |
 | | `rec_back` | `trail_id`, `depth`, `undone` (false: the outfit had changed since, so only the ring went back) | RecommendationsController |
+| | `rec_skip` | `trail_id`, `depth`, `page` (the ring skipped: 1 = the engine answer's first ring) | RecommendationsController |
 | | `rec_close` | `trail_id`, `depth`, `rings` (shown), `picks`, `reason` (`tap`, `walk_away`, `respawn`) | RecommendationsController |
 | Points | `points_earned` | `source` (`purchase`, `group`, `notifications`, `referral`, …), `amount`, `balance` (after), `ref` (item key, referred user id, …) | PointsService |
 | | `points_spent` | `source` (`auction`), `amount`, `balance`, `ref` (the lot's item name) | PointsService |

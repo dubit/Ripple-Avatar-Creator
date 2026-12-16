@@ -44,7 +44,15 @@
 	  recommend(context)  (yields) up to context.count recommendations, each
 	                      { item, reason, score?, ripple?, promoted? }, and
 	                      whether the engine fell back; or nil and why not
-	                      (a short message for the ring)
+	                      (a short message for the ring). Last, the engine's
+	                      whole answer (a Pool), for more() and canFill()
+	  more(context, pool) (yields) the next ring from the same answer, no new
+	                      request (the ring's Skip pad): fitted the same way,
+	                      leaving out context.exclude (everything shown on
+	                      the trail, promoted Ripple items too)
+	  canFill(context, pool, least)
+	                      whether more() would find at least `least` items
+	                      (no yield: ownership not yet known counts as fine)
 	  rows(contexts, tab, count)
 	                      (yields) the catalogue's recommendation rows, all
 	                      in one request ("RecommendRows"), limited to a
@@ -592,22 +600,13 @@ function Recommender.prefetchedRow(basis: { Item }, tab: string, count: number):
 	return { list = fitRing({ basis = basis, worn = {}, count = count }, kept.candidates, false, inTab), fallback = kept.fallback }
 end
 
-function Recommender.recommend(context: Context): ({ Recommendation }?, boolean, string?)
-	-- The first ring (the whole outfit, nothing shown yet) can use the
-	-- join-time prefetch if the outfit hasn't changed since.
-	local candidates, fallback, why, fromRoblox, sent
-	local ring = prefetchedRing
-	if ring and next(context.exclude or {}) == nil
-		and signatureOf(context.basis) == ring.signature and signatureOf(context.worn) == ring.signature then
-		candidates, fallback, fromRoblox, sent = ring.candidates, ring.fallback, ring.fromRoblox, ring.sent
-		print("[Recommender] first ring from the join-time prefetch")
-	else
-		candidates, fallback, why, fromRoblox, sent = fromEngine(context)
-	end
-	if not candidates then
-		return nil, false, why
-	end
-	-- Check the ring's items; refit past any owned ones.
+-- One engine answer for a ring, kept so Skip can take the next ring from it.
+export type Pool = { candidates: { Recommendation }, fallback: boolean, fromRoblox: boolean, sent: Sent }
+
+-- The ring from a pool: fitted, its items checked for ownership and refitted
+-- past owned ones, its drops printed.
+local function ringFrom(context: Context, pool: Pool): ({ Recommendation }?, boolean, string?)
+	local candidates, fallback = pool.candidates, pool.fallback
 	local list = fitRing(context, candidates, nil, notOwned)
 	for _ = 1, OWNED_ROUNDS do
 		local todo = unchecked(list, #list)
@@ -616,12 +615,43 @@ function Recommender.recommend(context: Context): ({ Recommendation }?, boolean,
 		end
 		list = fitRing(context, candidates, nil, notOwned)
 	end
-	reportDrops(context, candidates, list, sent, fallback)
+	reportDrops(context, candidates, list, pool.sent, fallback)
 	if #list == 0 then
 		return nil, fallback, `The engine found nothing new ({#candidates} suggested, all worn, owned or shown)`
 	end
-	print(`[Recommender] engine ring{if fromRoblox then " from the Roblox avatar" else ""} ({#candidates} found{if fallback then ", fallback" else ""}):\n{Recommender.describe(list)}`)
+	print(`[Recommender] engine ring{if pool.fromRoblox then " from the Roblox avatar" else ""} ({#candidates} found{if fallback then ", fallback" else ""}):\n{Recommender.describe(list)}`)
 	return list, fallback
+end
+
+function Recommender.recommend(context: Context): ({ Recommendation }?, boolean, string?, Pool?)
+	-- The first ring (the whole outfit, nothing shown yet) can use the
+	-- join-time prefetch if the outfit hasn't changed since.
+	local pool: Pool
+	local ring = prefetchedRing
+	if ring and next(context.exclude or {}) == nil
+		and signatureOf(context.basis) == ring.signature and signatureOf(context.worn) == ring.signature then
+		pool = { candidates = ring.candidates, fallback = ring.fallback, fromRoblox = ring.fromRoblox, sent = ring.sent }
+		print("[Recommender] first ring from the join-time prefetch")
+	else
+		local candidates, fallback, why, fromRoblox, sent = fromEngine(context)
+		if not candidates then
+			return nil, false, why
+		end
+		pool = { candidates = candidates, fallback = fallback, fromRoblox = fromRoblox, sent = sent }
+	end
+	local list, fallback, why = ringFrom(context, pool)
+	return list, fallback, why, pool
+end
+
+-- (yields) The next ring from the same answer (Skip): no engine request.
+function Recommender.more(context: Context, pool: Pool): ({ Recommendation }?, boolean, string?)
+	print("[Recommender] skipped: the next ring from the same answer")
+	return ringFrom(context, pool)
+end
+
+-- Whether more() would have at least `least` items for this context.
+function Recommender.canFill(context: Context, pool: Pool, least: number): boolean
+	return #fitRing(context, pool.candidates, nil, notOwned) >= least
 end
 
 -- The catalogue's recommendation rows (CatalogueScreen): every row in one
