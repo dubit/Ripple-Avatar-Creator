@@ -12,6 +12,8 @@ are set in Studio.
 - Uploaded as Model asset 91283399829222 (group 15288940).
 
 Each monolith is a body 10 x 20.5 x 3 with the 7.5-tall number on top (28 in
-all), front flat for the face. In Studio the model's old Slab stays as its
-PrimaryPart, invisible and non-colliding, 10 x 20.5 x 3.04 over the body: the
-face's SurfaceGui and the prompt sit on its front.
+all), front flat for the face. In Studio the stones sit 0.3 studs into the
+ground (hiding the knocked bottom corners), and the model's old Slab stays as
+its PrimaryPart, invisible and non-colliding, 10 x 20.2 x 3.04 from the ground
+to the ledge over the body's front: the face's SurfaceGui and the prompt sit
+on its front.
