@@ -555,7 +555,9 @@ local function itemBoard(lot: any): ({ Shape }, number)
 	local description = if known.loading
 		then "Loading…"
 		elseif known.failed then "Couldn't load this item's details."
-		else (string.gsub(known.description, "%s+", " "))
+		-- Links dropped: one long word stands off the drum's curve (CurvedFace
+		-- keeps words whole), and they can't be followed from a drum anyway.
+		else (string.gsub((string.gsub(known.description, "https?://%S+", "")), "%s+", " "))
 	for _, line in wrap(description, 20, 600, w, 4) do
 		text(rows, x, y, w, 26, line, 20, 600, PAPER, nil, 0.15)
 		y += 26
