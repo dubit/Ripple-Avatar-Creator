@@ -11,7 +11,8 @@
 	A monolith is a Model tagged `Monolith` with:
 	  · a `Kind` attribute: which view it gets (kinds/<Kind>: ShareLink,
 	    Invites, Tasks, Points, Auction)
-	  · optionally a `Number` attribute: its place in the sequence ("#1")
+	  · optionally a `Number` attribute: its place in the sequence (the
+	    onboarding monoliths have it carved on top; the face doesn't draw it)
 	  · a PrimaryPart (the slab): its Front face gets the SurfaceGui, and the
 	    prompt sits on that face at about chest height (PROMPT_HEIGHT above
 	    the slab's bottom), where a player standing at it is looking
@@ -27,8 +28,8 @@
 	  shared: boolean?             true: the monolith isn't the player's own
 	                               (an auction), so its face has no name or
 	                               face in the header
-	  bare: boolean?               true: no header on the face (no number,
-	                               title or player); the body fills it
+	  bare: boolean?               true: no header on the face (no title
+	                               or player); the body fills it
 	  promptHeight: number?        studs over the slab's bottom for the
 	                               prompt (default PROMPT_HEIGHT)
 	  turns: boolean?              true: the monolith turns (about the Y
@@ -55,7 +56,7 @@
 	  spin: number?                degrees a second the Base turns, steadily
 	                               (the face turns with it; the prompt stays)
 	  face(props) -> element       the face's body (MonolithFace adds the
-	                               number, title and the player's name/face)
+	                               title and the player's face)
 	  title(props) -> string       "Sean's points"
 	  prompt(props) -> { text, run }?   what the prompt says and does (nil:
 	                               no prompt); run gets props and may call
@@ -459,7 +460,6 @@ local function Monoliths()
 		local face = if boards
 			then e(FaceShapes.FlatFace, { shapes = boards[1] })
 			else e(MonolithFace, {
-				number = monolith:GetAttribute("Number") :: number?,
 				title = kind.title(props),
 				userId = if kind.shared then nil else player.UserId,
 				bare = kind.bare,

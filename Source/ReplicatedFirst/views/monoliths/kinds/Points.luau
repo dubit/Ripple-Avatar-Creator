@@ -16,6 +16,7 @@ local PointsConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChi
 local monoliths = script.Parent.Parent
 local views = monoliths.Parent
 local MonolithText = require(monoliths:WaitForChild("MonolithText"))
+local Palette = require(monoliths:WaitForChild("Palette"))
 local WindowText = require(monoliths:WaitForChild("WindowText"))
 local Tokens = require(views:WaitForChild("Tokens"))
 local useSkin = require(views:WaitForChild("hooks"):WaitForChild("useSkin"))
@@ -24,9 +25,6 @@ local PillButton = require(views:WaitForChild("components"):WaitForChild("PillBu
 local e = React.createElement
 
 local historyRemote = Bolt.RemoteFunction("PointsHistory")
-
-local GREEN = Color3.fromRGB(30, 140, 90)
-local RED = Color3.fromRGB(180, 40, 60)
 
 local Points = {}
 
@@ -46,7 +44,7 @@ end
 function Points.face(props: any): any
 	local points = props.points
 	local rows = {}
-	local y = 330
+	local y = 360
 	local sources = {}
 	for id in points.totals do
 		table.insert(sources, id)
@@ -57,48 +55,47 @@ function Points.face(props: any): any
 	for _, id in sources do
 		local total = points.totals[id]
 		rows[id] = e(React.Fragment, nil, {
-			Label = e(MonolithText, { text = labelOf(id), size = 30, weight = 800, position = UDim2.fromOffset(0, y), width = UDim.new(1, -160) }),
+			Label = e(MonolithText, { text = labelOf(id), size = 38, weight = 800, position = UDim2.fromOffset(0, y), width = UDim.new(1, -120) }),
 			Amount = e(MonolithText, {
 				text = signed(total),
-				size = 30,
+				size = 40,
 				weight = 900,
-				position = UDim2.new(1, -160, 0, y),
-				width = UDim.new(0, 160),
+				position = UDim2.new(1, -120, 0, y),
+				width = UDim.new(0, 120),
 				align = "right",
-				color = if total >= 0 then GREEN else RED,
+				color = if total >= 0 then Palette.GAIN else Palette.LOSS,
 			}),
 		})
-		y += 48
+		y += 60
 	end
 	return e(React.Fragment, nil, {
 		Balance = e(MonolithText, {
 			text = if points.ready then Tokens.grouped(points.balance) else "…",
-			size = 140,
+			size = 200,
 			weight = 900,
-			position = UDim2.fromOffset(0, 30),
-			height = 170,
+			position = UDim2.fromOffset(0, 10),
+			height = 230,
 			align = "center",
 		}),
 		Detail = e(MonolithText, {
 			text = if points.held > 0
 				then `{Tokens.grouped(points.available)} to spend · {Tokens.grouped(points.held)} held in bids`
 				else `{Tokens.grouped(points.available)} to spend`,
-			size = 28,
+			size = 40,
 			weight = 800,
-			position = UDim2.fromOffset(0, 210),
-			height = 70,
+			position = UDim2.fromOffset(0, 245),
+			height = 100,
 			wrap = true,
 			align = "center",
-			transparency = 0.25,
 		}),
 		Rows = e(React.Fragment, nil, rows),
 		Footer = e(MonolithText, {
 			text = "Spend them at the auctions",
-			size = 24,
-			weight = 700,
-			position = UDim2.new(0, 0, 1, -40),
+			size = 34,
+			weight = 800,
+			position = UDim2.new(0, 0, 1, -50),
+			height = 50,
 			align = "center",
-			transparency = 0.35,
 		}),
 	})
 end
@@ -178,7 +175,7 @@ local function HistoryWindow(props: any)
 				position = UDim2.new(1, -skin.px(80), 0, 0),
 				width = UDim.new(0, skin.px(80)),
 				align = "right",
-				color = if entry.amount >= 0 then Color3.fromRGB(110, 220, 160) else Color3.fromRGB(255, 120, 130),
+				color = if entry.amount >= 0 then Palette.GAIN_LIGHT else Palette.LOSS_LIGHT,
 			}),
 		})
 	end

@@ -14,6 +14,7 @@ local PointsConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChi
 local monoliths = script.Parent.Parent
 local MonolithText = require(monoliths:WaitForChild("MonolithText"))
 local Tokens = require(monoliths.Parent:WaitForChild("Tokens"))
+local Palette = require(monoliths:WaitForChild("Palette"))
 local ShareLink = require(script.Parent:WaitForChild("ShareLink"))
 
 local e = React.createElement
@@ -31,36 +32,37 @@ function Invites.face(props: any): any
 	return e(React.Fragment, nil, {
 		Count = e(MonolithText, {
 			text = Tokens.grouped(count),
-			size = 160,
+			size = 230,
 			weight = 900,
-			position = UDim2.fromOffset(0, 60),
-			height = 190,
+			position = UDim2.fromOffset(0, 20),
+			height = 260,
 			align = "center",
 		}),
 		Label = e(MonolithText, {
 			text = if count == 1 then "new player brought" else "new players brought",
-			size = 34,
+			size = 46,
 			weight = 800,
-			position = UDim2.fromOffset(0, 250),
+			position = UDim2.fromOffset(0, 285),
+			height = 60,
 			align = "center",
 		}),
 		Earned = e(MonolithText, {
 			text = `+{Tokens.grouped(earned)} {PointsConfig.name}`,
-			size = 40,
+			size = 58,
 			weight = 900,
-			position = UDim2.fromOffset(0, 340),
+			position = UDim2.fromOffset(0, 380),
+			height = 76,
 			align = "center",
-			color = Color3.fromRGB(30, 140, 90),
+			color = Palette.GAIN,
 		}),
 		Rule = e(MonolithText, {
 			text = `Each new player your link or invite brings earns you {source and source.amount or 0}. Accounts under {PointsConfig.referralMinAccountAge} days old don't count.`,
-			size = 24,
-			weight = 700,
-			position = UDim2.fromOffset(0, 480),
-			height = 140,
+			size = 34,
+			weight = 800,
+			position = UDim2.fromOffset(0, 520),
+			height = 210,
 			wrap = true,
 			align = "center",
-			transparency = 0.3,
 		}),
 	})
 end

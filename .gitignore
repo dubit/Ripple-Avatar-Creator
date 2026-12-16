@@ -24,3 +24,6 @@ bigquery/output/
 assets/music/*.wav
 assets/music/*.png
 assets/music/ogg/
+
+# Working files (scripts, renders, previews): kept local, easy to browse
+work/
