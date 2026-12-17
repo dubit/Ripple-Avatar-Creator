@@ -25,7 +25,8 @@
 	    a lot whose monolith has gone from the Workspace can't be claimed),
 	    that no prompt of theirs is open, a fresh PlayerOwnsAsset (already
 	    owned: marked claimed; unknown: refused), a fresh stock check
-	    (GetProductInfo; a limited with none left, or no answer: refused),
+	    (GetProductInfoAsync; off sale, a limited with none left, or no
+	    answer: refused),
 	    then records the claim and waits for the save before calling
 	    MarketplaceService:PromptPurchase itself. A dismissed prompt can be
 	    claimed again.
@@ -235,13 +236,15 @@ local function tryClaim(player: Player, lotId: any): any
 		return { ok = true, owned = true }
 	end
 	local infoOk, info = pcall(function()
-		return MarketplaceService:GetProductInfo(lot.assetId, Enum.InfoType.Asset)
+		return MarketplaceService:GetProductInfoAsync(lot.assetId, Enum.InfoType.Asset)
 	end)
 	if not infoOk or type(info) ~= "table" then
 		return { ok = false, error = "try again" }
 	end
+	-- Off sale counts as none left (as vodafone's StockPolling): its prompt
+	-- would fail.
 	local limited = info.IsLimited or info.IsLimitedUnique or info.CollectiblesItemDetails ~= nil
-	if limited and not (type(info.Remaining) == "number" and info.Remaining > 0) then
+	if info.IsForSale == false or (limited and not (type(info.Remaining) == "number" and info.Remaining > 0)) then
 		return { ok = false, error = "sold out" }
 	end
 	if not player.Parent or not isNear(player, monolith) then
