@@ -28,6 +28,10 @@
 	owned for the session, so the rest of the flow (basket removal, Owned
 	labels) can be tried out.
 
+	An auction's item (on an auction drum, or a lot on the list) is never
+	sold here: it's refused, with "only available by winning its auction".
+	Those are minted free, so a sale here skips the auction.
+
 	Check(items): look up ownership of up to MAX_CHECK items (the worn list,
 	the basket, an item page); each is looked up once a session.
 
@@ -51,6 +55,7 @@
 	are PointsService's points_earned.
 ]]
 
+local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 local MarketplaceService = game:GetService("MarketplaceService")
@@ -213,6 +218,24 @@ local function fakeBuy(player: Player, model: any, id: number, items: { Ownershi
 	})
 end
 
+-- Whether an asset is an auction's item: on an auction drum in the
+-- Workspace (live, ended or waiting to open), or any lot on the list.
+local function isAuctioned(assetId: number): boolean
+	for _, monolith in CollectionService:GetTagged("Monolith") do
+		if monolith:GetAttribute("Kind") == "Auction" and monolith:GetAttribute("AssetId") == assetId then
+			return true
+		end
+	end
+	-- Required here, as AuctionsController does (no load-order dependency).
+	local auctions = require(script.Parent.Parent.models.server.AuctionsModel).get()
+	for _, lot in (auctions and auctions.lots or {}) :: any do
+		if lot.assetId == assetId then
+			return true
+		end
+	end
+	return false
+end
+
 local function buy(player: Player, model: any, raw: any)
 	if type(raw) ~= "table" or type(raw.id) ~= "number" or raw.id % 1 ~= 0 then
 		return
@@ -222,15 +245,25 @@ local function buy(player: Player, model: any, raw: any)
 	if pending and os.clock() - pending.at < PROMPT_TIMEOUT then
 		return -- one purchase at a time (the client waits for it)
 	end
-	-- Only real catalogue items.
+	-- Only real catalogue items, and never an auction's item: those are
+	-- minted free, so buying one here would skip the auction (production,
+	-- 2026-12-17: a player bought the live lot's item from the catalogue).
 	local refs = {}
+	local auctioned = false
 	for _, ref in refsOf(raw.items, MAX_BUY) do
-		if AvatarService.resolve(ref.targetId, ref.kind) then
+		if ref.kind == "Asset" and isAuctioned(ref.targetId) then
+			auctioned = true
+		elseif AvatarService.resolve(ref.targetId, ref.kind) then
 			table.insert(refs, ref)
 		end
 	end
 	if #refs == 0 then
-		model:finishPurchase(id, "failed", "Those items couldn't be found", {})
+		model:finishPurchase(
+			id,
+			"failed",
+			if auctioned then "That item is only available by winning its auction" else "Those items couldn't be found",
+			{}
+		)
 		return
 	end
 	OwnershipService.check(player, model, refs)
@@ -437,5 +470,9 @@ function PurchaseController.new(): PurchaseController
 
 	return self :: PurchaseController
 end
+
+-- Exposed for testing from a Server execute_luau.
+PurchaseController._isAuctioned = isAuctioned
+PurchaseController._buy = buy
 
 return PurchaseController
