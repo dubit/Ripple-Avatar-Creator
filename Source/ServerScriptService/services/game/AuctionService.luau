@@ -20,9 +20,20 @@
 	drum's name and those three, so it's the same on every server, and
 	changing any of them makes a new lot. The server stamps the drum with
 	it (attribute LotId): the drum shows that lot and no other, and claims
-	are made at it. No AssetId: an empty slot. Bad attributes, or a Finish
-	that's passed before the lot was made: no lot, and a warning in the
-	log. The same drum makes separate lots in Studio, test mode and
+	are made at it. No AssetId: an empty slot.
+
+	A lot opens when its item is minted (user, 2026-12-17: make the drum,
+	point it at the uploaded item, publish, mint, and the auction starts,
+	always). Until GetProductInfoAsync says the item is for sale, no lot is
+	made: the server stamps the drum Waiting = true (the drum shows the
+	item and "bidding opens soon") and every server checks again each
+	REFRESH_INTERVAL. The first to see it on sale makes the lot, from then
+	to the drum's Finish. Outside Studio and test mode, a lot whose item
+	isn't a limited, or has fewer copies left than the lot's, logs a
+	warning when it opens (winners couldn't all claim).
+
+	Bad attributes, or a Finish that's passed before the lot was made: no
+	lot, and a warning in the log. The same drum makes separate lots in Studio, test mode and
 	production (their stores are separate).
 
 	A drum that's culled (gone from the Workspace) keeps its lot running to
@@ -105,6 +116,7 @@
 ]]
 
 local CollectionService = game:GetService("CollectionService")
+local MarketplaceService = game:GetService("MarketplaceService")
 local DataStoreService = game:GetService("DataStoreService")
 local HttpService = game:GetService("HttpService")
 local MemoryStoreService = game:GetService("MemoryStoreService")
@@ -916,21 +928,72 @@ local function lotIdOf(drum: Instance, definition: Definition): string
 	return "d" .. hashOf(`{drum.Name}|{definition.assetId}|{definition.copies}|{definition.finish}`)
 end
 
+-- Drums whose item isn't on sale yet (Waiting), checked again each
+-- REFRESH_INTERVAL.
+local waiting: { [Instance]: boolean } = {}
+
+-- Whether the item can be bought yet (minted), and Roblox's answer; nil
+-- if Roblox couldn't say.
+local function onSale(assetId: number): (boolean?, any)
+	local ok, info = pcall(function()
+		return MarketplaceService:GetProductInfoAsync(assetId, Enum.InfoType.Asset)
+	end)
+	if not ok or type(info) ~= "table" then
+		warn(`[AuctionService] couldn't check whether item {assetId} is on sale: {info}`)
+		return nil, nil
+	end
+	return info.IsForSale == true, info
+end
+
+-- Warns (outside Studio and test mode) if the lot's item can't give every
+-- winner a copy.
+local function checkStock(drum: Instance, definition: Definition, info: any)
+	if STUDIO or TestMode.on then
+		return
+	end
+	local limited = info.IsLimited or info.IsLimitedUnique or info.CollectiblesItemDetails ~= nil
+	if not limited then
+		warn(`[AuctionService] {drum:GetFullName()}: item {definition.assetId} isn't a limited`)
+	elseif type(info.Remaining) == "number" and info.Remaining < definition.copies then
+		warn(`[AuctionService] {drum:GetFullName()}: item {definition.assetId} has {info.Remaining} copies left, fewer than the lot's {definition.copies}`)
+	end
+end
+
+local function setWaiting(drum: Instance, on: boolean)
+	waiting[drum] = if on then true else nil
+	drum:SetAttribute("Waiting", if on then true else nil)
+end
+
 -- Makes the drum's lot if there isn't one (once, however many servers
--- start together), puts it on the list, and stamps the drum with its id
--- (LotId), which is how the drum, its claims and the clients find it.
+-- start together) and its item is on sale, puts it on the list, and stamps
+-- the drum with its id (LotId), which is how the drum, its claims and the
+-- clients find it.
 local function ensureDrum(drum: Instance, listed: { [string]: boolean })
 	local definition, why = definitionOf(drum)
 	if not definition then
 		drum:SetAttribute("LotId", nil)
+		setWaiting(drum, false)
 		if why then
 			warn(`[AuctionService] {drum:GetFullName()} has no auction: {why}`)
 		end
 		return
 	end
 	local lotId = lotIdOf(drum, definition)
-	drum:SetAttribute("LotId", lotId)
 	local existing = readLot(lotId)
+	if not existing and definition.finishAt > os.time() + 60 then
+		local sale, info = onSale(definition.assetId)
+		if not sale then
+			if sale == false and not drum:GetAttribute("Waiting") then
+				print(`[AuctionService] {drum.Name}'s auction waits for item {definition.assetId} to go on sale`)
+			end
+			drum:SetAttribute("LotId", nil)
+			setWaiting(drum, true)
+			return
+		end
+		checkStock(drum, definition, info)
+	end
+	setWaiting(drum, false)
+	drum:SetAttribute("LotId", lotId)
 	if existing then
 		-- Removed by staff: stays off. Otherwise make sure it's listed (a
 		-- server that made it may have stopped before listing it).
@@ -993,6 +1056,24 @@ local function ensureDrums()
 	end
 	for _, drum in drums() do
 		ensureDrum(drum, listed)
+	end
+end
+
+-- Checks the waiting drums again (their items may have been minted).
+local function ensureWaiting()
+	if next(waiting) == nil then
+		return
+	end
+	local listed: { [string]: boolean } = {}
+	for _, lotId in readIndex() do
+		listed[lotId] = true
+	end
+	for drum in waiting do
+		if drum:IsDescendantOf(workspace) then
+			ensureDrum(drum, listed)
+		else
+			waiting[drum] = nil
+		end
 	end
 end
 
@@ -1524,7 +1605,10 @@ function AuctionService.init()
 			end
 			if sinceRefresh >= REFRESH_INTERVAL then
 				sinceRefresh = 0
-				task.spawn(reloadAll)
+				task.spawn(function()
+					ensureWaiting()
+					reloadAll()
+				end)
 			end
 		end
 	end)

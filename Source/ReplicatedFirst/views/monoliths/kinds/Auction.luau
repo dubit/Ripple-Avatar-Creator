@@ -32,6 +32,10 @@
 	bidders (the full ranking, a page at a time: AuctionRanking) and Item
 	(what it is, and Wear).
 
+	Before its lot opens (the drum stamped Waiting: its item isn't minted
+	yet, AuctionService), the drum shows "Bidding opens soon" with the
+	copies, the item, and COMING SOON over it; no prompts.
+
 	Phases (phaseOf): live; closing (the last snipeWindow seconds, when a
 	bid extends it); finishing (past its finish, before a server has
 	settled it and sent the result: usually seconds); ended. A cancelled lot
@@ -165,13 +169,14 @@ local function detailsOf(assetId: number): any
 	details[assetId] = { loading = true }
 	task.spawn(function()
 		local ok, info = pcall(function()
-			return MarketplaceService:GetProductInfo(assetId, Enum.InfoType.Asset)
+			return MarketplaceService:GetProductInfoAsync(assetId, Enum.InfoType.Asset)
 		end)
 		local ownsOk, owns = pcall(function()
 			return MarketplaceService:PlayerOwnsAsset(Players.LocalPlayer, assetId)
 		end)
 		if ok and type(info) == "table" then
 			details[assetId] = {
+				name = info.Name,
 				description = info.Description or "",
 				creator = if type(info.Creator) == "table" then info.Creator.Name else nil,
 				owned = ownsOk and owns == true,
@@ -217,6 +222,17 @@ local function view(props: any): (any?, any?)
 	end
 	local lot = realLot(props)
 	return lot, if lot then props.bids[lot.id] else nil
+end
+
+-- A drum waiting for its item to be minted (AuctionService stamps it
+-- Waiting): the item, as far as the client can tell, else nil.
+local function waitingOf(props: any): any?
+	local assetId = props.monolith:GetAttribute("AssetId")
+	if not props.monolith:GetAttribute("Waiting") or type(assetId) ~= "number" then
+		return nil
+	end
+	local copies = props.monolith:GetAttribute("Copies")
+	return { assetId = assetId, name = detailsOf(assetId).name or "", copies = if type(copies) == "number" then copies else nil }
 end
 
 type Phase = "live" | "closing" | "finishing" | "ended"
@@ -308,14 +324,19 @@ end
 -- ===== Over the monolith =====
 
 function Auction.title(props: any): string
-	local lot = view(props)
-	return if lot then lot.name else "Auction"
+	local lot = view(props) or waitingOf(props)
+	return if lot and lot.name ~= "" then lot.name else "Auction"
 end
 
 function Auction.above(props: any): any
 	local lot, mine = view(props)
 	if not lot then
-		return nil
+		if not waitingOf(props) then
+			return nil
+		end
+		local drum = props.monolith:FindFirstChild("Base") -- optional
+		local over = if drum and drum:IsA("BasePart") then drum else props.slab
+		return e(FloatingLabel, { over = over, height = LABEL_HEIGHT, caption = "COMING SOON", text = "Bidding opens soon" })
 	end
 	local phase = phaseOf(lot, props.now)
 	local caption, text, color = "TIME REMAINING", countdown(lot.finishAt - props.now), nil
@@ -573,6 +594,18 @@ end
 function Auction.boards(props: any): { { Shape } }
 	local lot, mine = view(props)
 	if not lot then
+		local soon = waitingOf(props)
+		if soon then
+			-- Opening soon: a card saying so, and the item.
+			local list: { Shape } = {}
+			local x, y, w = card(list, 0, 150)
+			text(list, x, y + 4, w, 50, "BIDDING OPENS SOON", 36, 900, PAPER, "center")
+			if soon.copies then
+				text(list, x, y + 64, w, 34, `{Tokens.grouped(soon.copies)} {if soon.copies == 1 then "copy" else "copies"} · the top {Tokens.grouped(soon.copies)} bids win`, 24, 800, PAPER, "center", 0.15)
+			end
+			local item, height = itemBoard(soon)
+			return { shift(list, (BOARD_HEIGHT - 150 - CARD_INSET * 2) / 2), shift(item, math.max(0, (BOARD_HEIGHT - height) / 2)) }
+		end
 		local list: { Shape } = {}
 		text(list, 0, BOARD_HEIGHT / 2 - 30, FACE_WIDTH, 60, "No auction here right now", 34, 800, Color3.fromRGB(26, 26, 30), "center")
 		return { list }
