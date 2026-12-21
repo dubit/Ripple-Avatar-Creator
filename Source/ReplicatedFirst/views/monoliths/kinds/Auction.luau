@@ -50,7 +50,9 @@
 	plus a margin that grows as the finish nears (a quarter of the spread
 	between the top and lowest winning bids with over an hour left, half
 	within the hour, all of it in the last ten minutes), never less than
-	beats their own bid, and never more than they can bid.
+	beats their own bid, never under SUGGEST_AT_LEAST (unless that's more
+	than they have and what they have still wins), and never more than
+	they can bid.
 ]]
 
 local MarketplaceService = game:GetService("MarketplaceService")
@@ -100,6 +102,9 @@ local LABEL_HEIGHT = 17.5 -- and the time's
 -- expiryOf): after that a player's losing bid can't be looked up, so the
 -- result can't say they didn't bid.
 local BIDS_KEPT = 7 * 86400
+-- The suggested bid is never less than this (user, 2026-12-21), unless
+-- the player has less and it would still win a copy.
+local SUGGEST_AT_LEAST = 50
 
 local REFUSALS: { [string]: string } = {
 	closed = "This auction isn't taking bids.",
@@ -302,6 +307,9 @@ function Auction.suggest(lot: any, available: number, now: number, mine: any?): 
 	if lot.bids < lot.copies then
 		suggested = math.ceil(lot.lowest * 0.5 + spread * share)
 	end
+	-- Never under SUGGEST_AT_LEAST, unless they have less and what they
+	-- have would win a copy now (the floor still applies).
+	suggested = math.max(suggested, SUGGEST_AT_LEAST)
 	return math.max(floor, math.min(suggested, spendableOf(available, mine)))
 end
 
@@ -683,9 +691,9 @@ end
 
 -- ===== The window =====
 
--- The bid (#16): a slider from the least that's a valid bid to the most
--- they can bid, with Min / − / + / Max for gamepad and fine steps, and a
--- typed override clamped to the same range. Only bids the server should
+-- The bid (#16): their balance, big; a slider from the least that's a
+-- valid bid to the most they can bid, with − and + either side for single
+-- steps (and gamepad); and a typed override clamped to the same range. Only bids the server should
 -- take can be sent (it still checks: someone may have outbid them since).
 -- When the least valid bid is more than they can spend, no slider: what
 -- they need, and where to earn it.
@@ -762,17 +770,25 @@ local function BidPanel(props: any)
 		end)
 	end
 
+	-- Their balance first, big (user, 2026-12-21: it has to be obvious
+	-- what they can spend).
 	local children: { [string]: any } = {
+		Balance = e(WindowText, {
+			text = `You have {Tokens.grouped(available)} {PointsConfig.name}`,
+			style = { size = 28, weight = 900 },
+			height = 36,
+		}),
 		Clock = e(WindowText, {
 			text = `Ends in {countdown(lot.finishAt - props.now)}`,
 			style = Tokens.type.sectionLabel,
+			position = UDim2.fromOffset(0, skin.px(44)),
 			height = 22,
 		}),
 		Standing = e(WindowText, {
 			text = status,
 			style = Tokens.type.meta,
 			color = if statusColor == GREEN then Tokens.color.accentSoft else nil,
-			position = UDim2.fromOffset(0, skin.px(26)),
+			position = UDim2.fromOffset(0, skin.px(68)),
 			height = 20,
 		}),
 	}
@@ -784,11 +800,11 @@ local function BidPanel(props: any)
 				then `You need {PointsConfig.name} to bid. Earn some at the Tasks monolith.`
 				else `You need {Tokens.grouped(short)} more {PointsConfig.name} to {if raising then "raise your bid" else "bid"}. Earn more at the Tasks monolith.`,
 			style = Tokens.type.bodyStrong,
-			position = UDim2.fromOffset(0, skin.px(58)),
+			position = UDim2.fromOffset(0, skin.px(100)),
 			height = 72,
 		})
 		children.Message = if message
-			then e(WindowText, { text = message, style = Tokens.type.meta, position = UDim2.fromOffset(0, skin.px(140)), height = 80 })
+			then e(WindowText, { text = message, style = Tokens.type.meta, position = UDim2.fromOffset(0, skin.px(182)), height = 80 })
 			else nil
 		return e(React.Fragment, nil, children)
 	end
@@ -799,11 +815,11 @@ local function BidPanel(props: any)
 			else `You can bid {Tokens.grouped(least)} to {Tokens.grouped(most)} {PointsConfig.name}`,
 		style = Tokens.type.meta,
 		transparency = Tokens.alpha.textSoft,
-		position = UDim2.fromOffset(0, skin.px(50)),
+		position = UDim2.fromOffset(0, skin.px(92)),
 		height = 20,
 	})
 	children.Amount = e("Frame", {
-		Position = UDim2.fromOffset(0, skin.px(78)),
+		Position = UDim2.fromOffset(0, skin.px(118)),
 		Size = UDim2.new(1, 0, 0, skin.px(48)),
 		BackgroundColor3 = Tokens.color.inputWell,
 		BorderSizePixel = 0,
@@ -833,61 +849,53 @@ local function BidPanel(props: any)
 			end,
 		}),
 	})
+	-- The slider, with − and + either side for single steps (and gamepad).
 	if most > least then
+		local function nudge(by: number, name: string, x: UDim): any
+			return e(PillButton, {
+				variant = "pill",
+				size = 32,
+				width = 40,
+				label = name,
+				position = UDim2.new(x, UDim.new(0, 0)),
+				anchorPoint = if x.Scale > 0 then Vector2.new(1, 0) else nil,
+				onActivated = function()
+					choose(amount + by)
+				end,
+			})
+		end
 		children.Slide = e("Frame", {
-			Position = UDim2.fromOffset(0, skin.px(134)),
-			Size = UDim2.new(1, 0, 0, skin.px(30)),
+			Position = UDim2.fromOffset(0, skin.px(176)),
+			Size = UDim2.new(1, 0, 0, skin.px(32)),
 			BackgroundTransparency = 1,
 		}, {
-			Slider = e(Slider, {
-				value = amount,
-				min = least,
-				max = most,
-				step = 1,
-				onChange = choose,
-				onCommit = choose,
+			Less = nudge(-1, "−", UDim.new(0, 0)),
+			Track = e("Frame", {
+				Position = UDim2.fromOffset(skin.px(48), 0),
+				Size = UDim2.new(1, -skin.px(96), 1, 0),
+				BackgroundTransparency = 1,
+			}, {
+				Slider = e(Slider, {
+					value = amount,
+					min = least,
+					max = most,
+					step = 1,
+					onChange = choose,
+					onCommit = choose,
+				}),
 			}),
+			More = nudge(1, "+", UDim.new(1, 0)),
 		})
 	end
-	local steps = {
-		{ key = "AMin", label = "Min", value = least },
-		{ key = "BLess", label = "−1", value = amount - 1 },
-		{ key = "CMore", label = "+1", value = amount + 1 },
-		{ key = "DMax", label = "Max", value = most },
-	}
-	local stepChildren: { [string]: any } = {
-		Layout = e("UIListLayout", {
-			FillDirection = Enum.FillDirection.Horizontal,
-			Padding = UDim.new(0, skin.px(8)),
-			SortOrder = Enum.SortOrder.Name,
-		}),
-	}
-	for _, step in steps do
-		stepChildren[step.key] = e(PillButton, {
-			variant = "pill",
-			size = 32,
-			width = 68,
-			label = step.label,
-			disabled = least == most,
-			onActivated = function()
-				choose(step.value)
-			end,
-		})
-	end
-	children.Steps = e("Frame", {
-		Position = UDim2.fromOffset(0, skin.px(170)),
-		Size = UDim2.new(1, 0, 0, skin.px(32)),
-		BackgroundTransparency = 1,
-	}, stepChildren)
 	children.Hint = e(WindowText, {
 		text = hint,
 		style = Tokens.type.hint,
 		transparency = Tokens.alpha.textQuiet,
-		position = UDim2.fromOffset(0, skin.px(210)),
+		position = UDim2.fromOffset(0, skin.px(216)),
 		height = 36,
 	})
 	children.Message = if message
-		then e(WindowText, { text = message, style = Tokens.type.meta, position = UDim2.fromOffset(0, skin.px(250)), height = 60 })
+		then e(WindowText, { text = message, style = Tokens.type.meta, position = UDim2.fromOffset(0, skin.px(254)), height = 56 })
 		else nil
 	children.Bid = e(PillButton, {
 		variant = "pill",
