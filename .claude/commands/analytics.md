@@ -113,14 +113,14 @@ Every custom event the game sends, with its params (all snake_case). Besides the
 | | `points_spent` | `source` (`auction`), `amount`, `balance`, `ref` (the lot's item name) | PointsService |
 | | `points_released` | `hold_id` (`lot:<lotId>`), `amount`: a bid's hold let go (outbid, lost or cancelled) | PointsService |
 | Auctions | `bid_placed` | `lot_id`, `amount`, `previous` (their bid before; 0 = first), `seconds_left` | AuctionsController |
-| | `bid_refused` | `lot_id`, `reason` (`low`, `raise`, `points`, `ended`, …) | AuctionsController |
+| | `bid_refused` | `lot_id`, `reason` (`low`, `raise`, `points`, `ended`, …), `amount` (what they tried; from 21 Dec 2026) | AuctionsController |
 | | `bid_outbid` | `lot_id`, `amount`, `copies` (sent by the server of the bid that pushed them out, for everyone, from Tue 15 Dec 2026; before that only for players on the server that noticed, so away bidders only got `auction_lost` at the end; `offline = true`: not on that server) | AuctionService |
 | | `auction_extended` | `lot_id`, `amount`, `seconds_left` (before), `added` (seconds) | AuctionService |
 | | `auction_won` | `lot_id`, `asset_id`, `amount`, `rank`, `copies`, `bidders`. Per lot, min/max `amount` are the lowest and top winning bids | AuctionService (settling server) |
 | | `auction_lost` | `lot_id`, `asset_id`, `amount`, `copies`, `bidders` | AuctionService (settling server) |
 | | `item_claim_prompted`, `item_claimed` | `lot_id`, `asset_id` | AuctionsController |
 | | `item_claim_refused` | `lot_id`, `reason` (`not won`, `not here`, `gone`, `try again`, `sold out`, `claimed`) | AuctionsController |
-| | `item_possible_leak` | `lot_id`, `asset_id` | AuctionsController |
+| | `item_possible_leak` | `lot_id`, `asset_id`, `via` (`single`: a one-item prompt not ours; `bulk`: the catalogue's Buy; from 21 Dec 2026) | AuctionsController, PurchaseController |
 | World | `heatmap_summary`, `heatmap_cell`, `heatmap_presence` | see Heatmap Query | HeatmapService |
 
 When adding an event, add its row here in the same change.

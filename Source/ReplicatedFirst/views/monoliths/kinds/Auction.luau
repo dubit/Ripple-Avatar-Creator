@@ -77,6 +77,7 @@ local Sounds = require(views:WaitForChild("Sounds"))
 local useSkin = require(views:WaitForChild("hooks"):WaitForChild("useSkin"))
 local PillButton = require(views:WaitForChild("components"):WaitForChild("PillButton"))
 local PillTabs = require(views:WaitForChild("components"):WaitForChild("PillTabs"))
+local Slider = require(views:WaitForChild("components"):WaitForChild("Slider"))
 local NotificationsPrompt = require(views:WaitForChild("NotificationsPrompt"))
 
 local e = React.createElement
@@ -682,6 +683,12 @@ end
 
 -- ===== The window =====
 
+-- The bid (#16): a slider from the least that's a valid bid to the most
+-- they can bid, with Min / − / + / Max for gamepad and fine steps, and a
+-- typed override clamped to the same range. Only bids the server should
+-- take can be sent (it still checks: someone may have outbid them since).
+-- When the least valid bid is more than they can spend, no slider: what
+-- they need, and where to earn it.
 local function BidPanel(props: any)
 	local skin = useSkin()
 	local lot, mine = view(props)
@@ -694,27 +701,52 @@ local function BidPanel(props: any)
 		return nil
 	end
 	local status, statusColor = standing(phaseOf(lot, props.now), mine)
+	local raising = hasBid(mine)
+	local least = floorOf(lot, mine)
+	local most = spendableOf(available, mine)
+	local canBid = most >= least
+	local typed = tonumber(text)
+	local amount = math.clamp(math.floor(typed or least), least, math.max(least, most))
+
+	-- Why the typed amount was moved (shown until they change it).
+	local hint
+	if typed and typed > most then
+		hint = if raising
+			then `Max {Tokens.grouped(most)}: your points plus your current bid.`
+			else `Max {Tokens.grouped(most)}: that's all your {PointsConfig.name}.`
+	elseif typed and typed < least then
+		hint = if raising and least == mine.amount + 1
+			then `At least {Tokens.grouped(least)}, to beat your bid.`
+			elseif lot.bids >= lot.copies then `At least {Tokens.grouped(least)}, to beat the lowest winning bid.`
+			else `At least {Tokens.grouped(least)}.`
+	else
+		hint = `Suggested: {Tokens.grouped(suggested)}. Winners pay their own bid; ties go to the earlier bid.`
+	end
+
+	local function choose(value: number)
+		setText(tostring(math.clamp(math.floor(value), least, most)))
+		setMessage(nil)
+	end
 
 	local function place()
-		local amount = tonumber(text)
-		if not amount or busy then
-			setMessage(REFUSALS["bad amount"])
+		if busy or not canBid then
 			return
 		end
 		if lot.preview then
 			setMessage(REFUSALS.preview)
 			return
 		end
+		setText(tostring(amount))
 		setBusy(true)
 		setMessage(nil)
 		task.spawn(function()
 			local ok, answer = pcall(function()
-				return bidRemote:InvokeServer(lot.id, math.floor(amount))
+				return bidRemote:InvokeServer(lot.id, amount)
 			end)
 			setBusy(false)
 			if ok and type(answer) == "table" and answer.ok then
 				Sounds.play("confirm")
-				setMessage(`Bid placed: {Tokens.grouped(math.floor(amount))}. Your points are held while it's winning.`)
+				setMessage(`Bid placed: {Tokens.grouped(amount)}. Your points are held while it's winning.`)
 				-- So we can tell them if they're outbid or win after leaving.
 				task.delay(1.5, NotificationsPrompt.ask)
 			else
@@ -730,7 +762,7 @@ local function BidPanel(props: any)
 		end)
 	end
 
-	return e(React.Fragment, nil, {
+	local children: { [string]: any } = {
 		Clock = e(WindowText, {
 			text = `Ends in {countdown(lot.finishAt - props.now)}`,
 			style = Tokens.type.sectionLabel,
@@ -743,61 +775,131 @@ local function BidPanel(props: any)
 			position = UDim2.fromOffset(0, skin.px(26)),
 			height = 20,
 		}),
-		Yours = e(WindowText, {
-			text = `You can bid up to {Tokens.grouped(spendableOf(available, mine))} {PointsConfig.name}`,
-			style = Tokens.type.meta,
-			transparency = Tokens.alpha.textSoft,
-			position = UDim2.fromOffset(0, skin.px(50)),
-			height = 20,
-		}),
-		Amount = e("Frame", {
-			Position = UDim2.fromOffset(0, skin.px(82)),
-			Size = UDim2.new(1, 0, 0, skin.px(56)),
-			BackgroundColor3 = Tokens.color.inputWell,
-			BorderSizePixel = 0,
-		}, {
-			Corner = e("UICorner", { CornerRadius = UDim.new(0, skin.px(14)) }),
-			Box = e("TextBox", {
-				Size = UDim2.new(1, -skin.px(24), 1, 0),
-				Position = UDim2.fromOffset(skin.px(12), 0),
-				BackgroundTransparency = 1,
-				ClearTextOnFocus = false,
-				Text = text,
-				PlaceholderText = "Your bid",
-				TextSize = skin.px(22),
-				FontFace = Tokens.font(900),
-				TextColor3 = Tokens.color.white,
-				TextXAlignment = Enum.TextXAlignment.Left,
-				[React.Change.Text] = function(box: TextBox)
-					local digits = string.gsub(box.Text, "%D", "")
-					if digits ~= box.Text then
-						box.Text = digits
-					end
-					setText(digits)
-				end,
-			}),
-		}),
-		Suggestion = e(WindowText, {
-			text = `Suggested: {Tokens.grouped(suggested)}. Winners pay their own bid; ties go to the earlier bid.`,
-			style = Tokens.type.hint,
-			transparency = Tokens.alpha.textQuiet,
-			position = UDim2.fromOffset(0, skin.px(146)),
-			height = 40,
-		}),
-		Message = if message
-			then e(WindowText, { text = message, style = Tokens.type.meta, position = UDim2.fromOffset(0, skin.px(192)), height = 80 })
-			else nil,
-		Bid = e(PillButton, {
-			variant = "pill",
-			size = 48,
-			width = 180,
-			label = if hasBid(mine) then "Raise bid" else "Bid",
-			active = true,
-			loading = busy,
-			position = UDim2.new(0, 0, 1, -skin.px(48)),
-			onActivated = place,
+	}
+
+	if not canBid then
+		local short = least - most
+		children.Need = e(WindowText, {
+			text = if most <= 0 and not raising
+				then `You need {PointsConfig.name} to bid. Earn some at the Tasks monolith.`
+				else `You need {Tokens.grouped(short)} more {PointsConfig.name} to {if raising then "raise your bid" else "bid"}. Earn more at the Tasks monolith.`,
+			style = Tokens.type.bodyStrong,
+			position = UDim2.fromOffset(0, skin.px(58)),
+			height = 72,
+		})
+		children.Message = if message
+			then e(WindowText, { text = message, style = Tokens.type.meta, position = UDim2.fromOffset(0, skin.px(140)), height = 80 })
+			else nil
+		return e(React.Fragment, nil, children)
+	end
+
+	children.Range = e(WindowText, {
+		text = if least == most
+			then `You can bid {Tokens.grouped(least)} {PointsConfig.name}`
+			else `You can bid {Tokens.grouped(least)} to {Tokens.grouped(most)} {PointsConfig.name}`,
+		style = Tokens.type.meta,
+		transparency = Tokens.alpha.textSoft,
+		position = UDim2.fromOffset(0, skin.px(50)),
+		height = 20,
+	})
+	children.Amount = e("Frame", {
+		Position = UDim2.fromOffset(0, skin.px(78)),
+		Size = UDim2.new(1, 0, 0, skin.px(48)),
+		BackgroundColor3 = Tokens.color.inputWell,
+		BorderSizePixel = 0,
+	}, {
+		Corner = e("UICorner", { CornerRadius = UDim.new(0, skin.px(14)) }),
+		Box = e("TextBox", {
+			Size = UDim2.new(1, -skin.px(24), 1, 0),
+			Position = UDim2.fromOffset(skin.px(12), 0),
+			BackgroundTransparency = 1,
+			ClearTextOnFocus = false,
+			Text = text,
+			PlaceholderText = "Your bid",
+			TextSize = skin.px(22),
+			FontFace = Tokens.font(900),
+			TextColor3 = Tokens.color.white,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			[React.Change.Text] = function(box: TextBox)
+				local digits = string.gsub(box.Text, "%D", "")
+				if digits ~= box.Text then
+					box.Text = digits
+				end
+				setText(digits)
+			end,
+			-- Typed out of range: snaps to it once they're done typing.
+			[React.Event.FocusLost] = function()
+				setText(tostring(amount))
+			end,
 		}),
 	})
+	if most > least then
+		children.Slide = e("Frame", {
+			Position = UDim2.fromOffset(0, skin.px(134)),
+			Size = UDim2.new(1, 0, 0, skin.px(30)),
+			BackgroundTransparency = 1,
+		}, {
+			Slider = e(Slider, {
+				value = amount,
+				min = least,
+				max = most,
+				step = 1,
+				onChange = choose,
+				onCommit = choose,
+			}),
+		})
+	end
+	local steps = {
+		{ key = "AMin", label = "Min", value = least },
+		{ key = "BLess", label = "−1", value = amount - 1 },
+		{ key = "CMore", label = "+1", value = amount + 1 },
+		{ key = "DMax", label = "Max", value = most },
+	}
+	local stepChildren: { [string]: any } = {
+		Layout = e("UIListLayout", {
+			FillDirection = Enum.FillDirection.Horizontal,
+			Padding = UDim.new(0, skin.px(8)),
+			SortOrder = Enum.SortOrder.Name,
+		}),
+	}
+	for _, step in steps do
+		stepChildren[step.key] = e(PillButton, {
+			variant = "pill",
+			size = 32,
+			width = 68,
+			label = step.label,
+			disabled = least == most,
+			onActivated = function()
+				choose(step.value)
+			end,
+		})
+	end
+	children.Steps = e("Frame", {
+		Position = UDim2.fromOffset(0, skin.px(170)),
+		Size = UDim2.new(1, 0, 0, skin.px(32)),
+		BackgroundTransparency = 1,
+	}, stepChildren)
+	children.Hint = e(WindowText, {
+		text = hint,
+		style = Tokens.type.hint,
+		transparency = Tokens.alpha.textQuiet,
+		position = UDim2.fromOffset(0, skin.px(210)),
+		height = 36,
+	})
+	children.Message = if message
+		then e(WindowText, { text = message, style = Tokens.type.meta, position = UDim2.fromOffset(0, skin.px(250)), height = 60 })
+		else nil
+	children.Bid = e(PillButton, {
+		variant = "pill",
+		size = 48,
+		width = 240,
+		label = if raising then `Raise bid to {Tokens.grouped(amount)}` else `Bid {Tokens.grouped(amount)}`,
+		active = true,
+		loading = busy,
+		position = UDim2.new(0, 0, 1, -skin.px(48)),
+		onActivated = place,
+	})
+	return e(React.Fragment, nil, children)
 end
 
 local function ClaimPanel(props: any)
