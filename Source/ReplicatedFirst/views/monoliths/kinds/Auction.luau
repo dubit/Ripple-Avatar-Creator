@@ -773,22 +773,31 @@ local function BidPanel(props: any)
 	-- Their balance first, big (user, 2026-12-21: it has to be obvious
 	-- what they can spend).
 	local children: { [string]: any } = {
+		BalanceLabel = e(WindowText, {
+			text = "YOUR BALANCE",
+			style = Tokens.type.sectionLabel,
+			transparency = Tokens.alpha.textSoft,
+			height = 16,
+		}),
+		-- The number is the biggest thing on the tab, in the accent colour.
 		Balance = e(WindowText, {
-			text = `You have {Tokens.grouped(available)} {PointsConfig.name}`,
-			style = { size = 28, weight = 900 },
-			height = 36,
+			text = `<font size="{skin.px(40)}" color="#{Tokens.color.accent:ToHex()}">{Tokens.grouped(available)}</font> {PointsConfig.name}`,
+			style = { size = 20, weight = 900 },
+			rich = true,
+			position = UDim2.fromOffset(0, skin.px(16)),
+			height = 46,
 		}),
 		Clock = e(WindowText, {
 			text = `Ends in {countdown(lot.finishAt - props.now)}`,
 			style = Tokens.type.sectionLabel,
-			position = UDim2.fromOffset(0, skin.px(44)),
+			position = UDim2.fromOffset(0, skin.px(66)),
 			height = 22,
 		}),
 		Standing = e(WindowText, {
 			text = status,
 			style = Tokens.type.meta,
 			color = if statusColor == GREEN then Tokens.color.accentSoft else nil,
-			position = UDim2.fromOffset(0, skin.px(68)),
+			position = UDim2.fromOffset(0, skin.px(90)),
 			height = 20,
 		}),
 	}
@@ -800,11 +809,11 @@ local function BidPanel(props: any)
 				then `You need {PointsConfig.name} to bid. Earn some at the Tasks monolith.`
 				else `You need {Tokens.grouped(short)} more {PointsConfig.name} to {if raising then "raise your bid" else "bid"}. Earn more at the Tasks monolith.`,
 			style = Tokens.type.bodyStrong,
-			position = UDim2.fromOffset(0, skin.px(100)),
+			position = UDim2.fromOffset(0, skin.px(122)),
 			height = 72,
 		})
 		children.Message = if message
-			then e(WindowText, { text = message, style = Tokens.type.meta, position = UDim2.fromOffset(0, skin.px(182)), height = 80 })
+			then e(WindowText, { text = message, style = Tokens.type.meta, position = UDim2.fromOffset(0, skin.px(204)), height = 80 })
 			else nil
 		return e(React.Fragment, nil, children)
 	end
@@ -815,11 +824,11 @@ local function BidPanel(props: any)
 			else `You can bid {Tokens.grouped(least)} to {Tokens.grouped(most)} {PointsConfig.name}`,
 		style = Tokens.type.meta,
 		transparency = Tokens.alpha.textSoft,
-		position = UDim2.fromOffset(0, skin.px(92)),
+		position = UDim2.fromOffset(0, skin.px(114)),
 		height = 20,
 	})
 	children.Amount = e("Frame", {
-		Position = UDim2.fromOffset(0, skin.px(118)),
+		Position = UDim2.fromOffset(0, skin.px(140)),
 		Size = UDim2.new(1, 0, 0, skin.px(48)),
 		BackgroundColor3 = Tokens.color.inputWell,
 		BorderSizePixel = 0,
@@ -865,7 +874,7 @@ local function BidPanel(props: any)
 			})
 		end
 		children.Slide = e("Frame", {
-			Position = UDim2.fromOffset(0, skin.px(176)),
+			Position = UDim2.fromOffset(0, skin.px(198)),
 			Size = UDim2.new(1, 0, 0, skin.px(32)),
 			BackgroundTransparency = 1,
 		}, {
@@ -891,11 +900,11 @@ local function BidPanel(props: any)
 		text = hint,
 		style = Tokens.type.hint,
 		transparency = Tokens.alpha.textQuiet,
-		position = UDim2.fromOffset(0, skin.px(216)),
+		position = UDim2.fromOffset(0, skin.px(236)),
 		height = 36,
 	})
 	children.Message = if message
-		then e(WindowText, { text = message, style = Tokens.type.meta, position = UDim2.fromOffset(0, skin.px(254)), height = 56 })
+		then e(WindowText, { text = message, style = Tokens.type.meta, position = UDim2.fromOffset(0, skin.px(274)), height = 44 })
 		else nil
 	children.Bid = e(PillButton, {
 		variant = "pill",
