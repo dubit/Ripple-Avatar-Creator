@@ -49,7 +49,9 @@
 	points, and the purchase ends "done" with TEST_REASON. (Analytics carry
 	test_mode = true, as every event does in test mode.)
 
-	Analytics: purchase_prompted, purchase_completed (item ids, Robux spent as
+	Analytics: item_possible_leak (lot_id, asset_id, via = "bulk") for an
+	auction's item that a purchase here completed (see Buy above),
+	purchase_prompted, purchase_completed (item ids, Robux spent as
 	the client reported it, robux_price: Roblox's prices as checked here,
 	store_code), purchase_cancelled (with the reason). The points they earn
 	are PointsService's points_earned.
@@ -219,21 +221,27 @@ local function fakeBuy(player: Player, model: any, id: number, items: { Ownershi
 end
 
 -- Whether an asset is an auction's item: on an auction drum in the
--- Workspace (live, ended or waiting to open), or any lot on the list.
-local function isAuctioned(assetId: number): boolean
+-- Workspace (live, ended or waiting to open), or any lot on the list; and
+-- its lot's id when there is one (a waiting drum has none yet).
+local function auctionedAs(assetId: number): (boolean, string?)
 	for _, monolith in CollectionService:GetTagged("Monolith") do
 		if monolith:GetAttribute("Kind") == "Auction" and monolith:GetAttribute("AssetId") == assetId then
-			return true
+			local lotId = monolith:GetAttribute("LotId")
+			return true, if type(lotId) == "string" then lotId else nil
 		end
 	end
 	-- Required here, as AuctionsController does (no load-order dependency).
 	local auctions = require(script.Parent.Parent.models.server.AuctionsModel).get()
-	for _, lot in (auctions and auctions.lots or {}) :: any do
+	for id, lot in (auctions and auctions.lots or {}) :: any do
 		if lot.assetId == assetId then
-			return true
+			return true, id
 		end
 	end
-	return false
+	return false, nil
+end
+
+local function isAuctioned(assetId: number): boolean
+	return (auctionedAs(assetId))
 end
 
 local function buy(player: Player, model: any, raw: any)
@@ -399,6 +407,20 @@ local function finished(player: Player, model: any, raw: any)
 	end
 
 	if #bought > 0 then
+		-- An auction's item bought here: Buy refuses them, so this means one
+		-- became an auction's item while the prompt was open, or a hole.
+		-- Counted like a claim-less purchase (AuctionsController's
+		-- item_possible_leak, via "single"); bulk purchases never fire
+		-- PromptPurchaseFinished, so they're counted here.
+		for _, item in pending.items do
+			if item.kind == "Asset" and model:owns(item.key) then
+				local auctioned, lotId = auctionedAs(item.targetId)
+				if auctioned then
+					warn(`[PurchaseController] {player.Name} bought auction item {item.targetId} through Buy`)
+					track(player, "item_possible_leak", { lot_id = lotId, asset_id = item.targetId, via = "bulk" })
+				end
+			end
+		end
 		task.spawn(creditPurchase, player, pending.items, bought)
 		track(player, "purchase_completed", {
 			item_ids = idList(bought),

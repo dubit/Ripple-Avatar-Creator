@@ -30,7 +30,9 @@
 	REFRESH_INTERVAL. The first to see it on sale makes the lot, from then
 	to the drum's Finish. Outside Studio and test mode, a lot whose item
 	isn't a limited, or has fewer copies left than the lot's, logs a
-	warning when it opens (winners couldn't all claim).
+	warning when it opens (winners couldn't all claim). In test mode
+	(Studio, EDGE) a drum opens at once, minted or not: claims there are
+	fake anyway.
 
 	Bad attributes, or a Finish that's passed before the lot was made: no
 	lot, and a warning in the log. The same drum makes separate lots in Studio, test mode and
@@ -980,7 +982,10 @@ local function ensureDrum(drum: Instance, listed: { [string]: boolean })
 	end
 	local lotId = lotIdOf(drum, definition)
 	local existing = readLot(lotId)
-	if not existing and definition.finishAt > os.time() + 60 then
+	-- Test mode doesn't wait for the mint: its claims and purchases are
+	-- fake, and its drums usually stand on uploaded items that aren't
+	-- minted yet (user, 2026-12-21: so QA and Studio can bid on them).
+	if not existing and definition.finishAt > os.time() + 60 and not TestMode.on then
 		local sale, info = onSale(definition.assetId)
 		if not sale then
 			if sale == false and not drum:GetAttribute("Waiting") then

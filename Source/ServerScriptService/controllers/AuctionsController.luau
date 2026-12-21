@@ -42,10 +42,11 @@
 	nothing is granted, a reported purchase counts). A lot's item bought
 	with no prompt of ours is tracked as item_possible_leak: free limiteds
 	can be prompted by a client (vodafone's SPEC), so leaks are measured,
-	not blocked.
+	not blocked. (Bulk purchases, the catalogue's Buy, never fire
+	PromptPurchaseFinished: PurchaseController counts those, via "bulk".)
 
 	Analytics: bid_placed (lot, amount, previous: their bid before (0:
-	first), seconds_left), bid_refused (lot, reason), item_claim_prompted,
+	first), seconds_left), bid_refused (lot, reason, amount tried), item_claim_prompted,
 	item_claimed, item_claim_refused (lot, reason), item_possible_leak.
 	(Outcomes, outbids and extensions are AuctionService's; points,
 	PointsService's.)
@@ -131,7 +132,12 @@ local function bid(player: Player, lotId: any, amount: any): any
 		})
 		return { ok = true }
 	end
-	track(player, "bid_refused", { lot_id = lotId, reason = why })
+	track(player, "bid_refused", {
+		lot_id = lotId,
+		reason = why,
+		-- What they tried (whole, and capped: it's untrusted input).
+		amount = if type(amount) == "number" and amount == amount then math.floor(math.clamp(amount, -1, 1e12)) else nil,
+	})
 	return { ok = false, error = why, minimum = minimum }
 end
 
@@ -299,7 +305,7 @@ local function onPurchaseFinished(player: Player, assetId: number, purchased: bo
 		local lotId = lotForAsset(assetId)
 		if lotId then
 			warn(`[AuctionsController] {player.Name} got lot {lotId}'s item with no claim prompt of ours`)
-			track(player, "item_possible_leak", { lot_id = lotId, asset_id = assetId })
+			track(player, "item_possible_leak", { lot_id = lotId, asset_id = assetId, via = "single" })
 		end
 	end
 end
