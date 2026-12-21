@@ -787,17 +787,25 @@ local function BidPanel(props: any)
 			position = UDim2.fromOffset(0, skin.px(16)),
 			height = 46,
 		}),
+		-- How to get more (user, 2026-12-21), from the economy's own numbers.
+		Earn = e(WindowText, {
+			text = `Earn more: +{PointsConfig.sources.referral.amount} for each new player you invite, +{PointsConfig.sources.purchase.perRobux} for every Robux you spend on items here.`,
+			style = Tokens.type.hint,
+			transparency = Tokens.alpha.textSoft,
+			position = UDim2.fromOffset(0, skin.px(62)),
+			height = 32,
+		}),
 		Clock = e(WindowText, {
 			text = `Ends in {countdown(lot.finishAt - props.now)}`,
 			style = Tokens.type.sectionLabel,
-			position = UDim2.fromOffset(0, skin.px(66)),
+			position = UDim2.fromOffset(0, skin.px(100)),
 			height = 22,
 		}),
 		Standing = e(WindowText, {
 			text = status,
 			style = Tokens.type.meta,
 			color = if statusColor == GREEN then Tokens.color.accentSoft else nil,
-			position = UDim2.fromOffset(0, skin.px(90)),
+			position = UDim2.fromOffset(0, skin.px(124)),
 			height = 20,
 		}),
 	}
@@ -809,11 +817,11 @@ local function BidPanel(props: any)
 				then `You need {PointsConfig.name} to bid. Earn some at the Tasks monolith.`
 				else `You need {Tokens.grouped(short)} more {PointsConfig.name} to {if raising then "raise your bid" else "bid"}. Earn more at the Tasks monolith.`,
 			style = Tokens.type.bodyStrong,
-			position = UDim2.fromOffset(0, skin.px(122)),
+			position = UDim2.fromOffset(0, skin.px(156)),
 			height = 72,
 		})
 		children.Message = if message
-			then e(WindowText, { text = message, style = Tokens.type.meta, position = UDim2.fromOffset(0, skin.px(204)), height = 80 })
+			then e(WindowText, { text = message, style = Tokens.type.meta, position = UDim2.fromOffset(0, skin.px(238)), height = 80 })
 			else nil
 		return e(React.Fragment, nil, children)
 	end
@@ -824,11 +832,11 @@ local function BidPanel(props: any)
 			else `You can bid {Tokens.grouped(least)} to {Tokens.grouped(most)} {PointsConfig.name}`,
 		style = Tokens.type.meta,
 		transparency = Tokens.alpha.textSoft,
-		position = UDim2.fromOffset(0, skin.px(114)),
+		position = UDim2.fromOffset(0, skin.px(148)),
 		height = 20,
 	})
 	children.Amount = e("Frame", {
-		Position = UDim2.fromOffset(0, skin.px(140)),
+		Position = UDim2.fromOffset(0, skin.px(174)),
 		Size = UDim2.new(1, 0, 0, skin.px(48)),
 		BackgroundColor3 = Tokens.color.inputWell,
 		BorderSizePixel = 0,
@@ -874,7 +882,7 @@ local function BidPanel(props: any)
 			})
 		end
 		children.Slide = e("Frame", {
-			Position = UDim2.fromOffset(0, skin.px(198)),
+			Position = UDim2.fromOffset(0, skin.px(230)),
 			Size = UDim2.new(1, 0, 0, skin.px(32)),
 			BackgroundTransparency = 1,
 		}, {
@@ -896,16 +904,14 @@ local function BidPanel(props: any)
 			More = nudge(1, "+", UDim.new(1, 0)),
 		})
 	end
+	-- The hint's row also carries the answer to their last bid, when there is one.
 	children.Hint = e(WindowText, {
-		text = hint,
-		style = Tokens.type.hint,
-		transparency = Tokens.alpha.textQuiet,
-		position = UDim2.fromOffset(0, skin.px(236)),
-		height = 36,
+		text = message or hint,
+		style = if message then Tokens.type.meta else Tokens.type.hint,
+		transparency = if message then nil else Tokens.alpha.textQuiet,
+		position = UDim2.fromOffset(0, skin.px(270)),
+		height = 40,
 	})
-	children.Message = if message
-		then e(WindowText, { text = message, style = Tokens.type.meta, position = UDim2.fromOffset(0, skin.px(274)), height = 44 })
-		else nil
 	children.Bid = e(PillButton, {
 		variant = "pill",
 		size = 48,
