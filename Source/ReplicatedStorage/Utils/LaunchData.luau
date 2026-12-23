@@ -13,7 +13,9 @@
 	    the share dialog's QR. Fields are "key:value" joined by "|", so a
 	    link can carry more later ("s:7KQ2XM|c:wknd-adA");
 	  · referral links: "r:<userId>", a player's own link (the share-link
-	    monolith); whoever it brings earns them RAW Points.
+	    monolith); whoever it brings earns them RAW Points;
+	  · notifications: "a:<lotId>|c:notify-<kind>", an auction notification's
+	    Join (NotificationsService puts them at the lot's drum).
 
 	A plain tag has no ":", so the two never collide.
 
