@@ -121,6 +121,7 @@ Every custom event the game sends, with its params (all snake_case). Besides the
 | | `item_claim_prompted`, `item_claimed` | `lot_id`, `asset_id` | AuctionsController |
 | | `item_claim_refused` | `lot_id`, `reason` (`not won`, `not here`, `gone`, `try again`, `sold out`, `claimed`) | AuctionsController |
 | | `item_possible_leak` | `lot_id`, `asset_id`, `via` (`single`: a one-item prompt not ours; `bulk`: the catalogue's Buy; from 21 Dec 2026) | AuctionsController, PurchaseController |
+| | `notification_sent`, `notification_failed`, `notification_join` | `kind` (`won`, `outbid`), `lot_id`; failed also `reason` (`no template`, `no package`, Roblox's error code, `error`), `status`; from 23 Dec 2026 (#17). A join from a notification has `launch_data` `notify-<kind>` | NotificationsService |
 | World | `heatmap_summary`, `heatmap_cell`, `heatmap_presence` | see Heatmap Query | HeatmapService |
 
 When adding an event, add its row here in the same change.

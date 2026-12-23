@@ -37,6 +37,9 @@
 		remove <lotId>      an ended or cancelled lot leaves the list (its
 		                    drum stops offering claims, and won't remake it)
 		list                every lot, printed to the server log
+		notify <lotId>      notifications now (#17): an ended lot's
+		                    unclaimed winners, or a live lot's outbid
+		                    bidders (NotificationsService; once per lot)
 ]]
 
 local AbstractModel = require(script.Parent.Parent.AbstractModel)
@@ -107,6 +110,10 @@ end
 
 function AuctionsModel:remove(id: any): ()
 	print(`[AuctionsModel] remove {id}: {service().remove(tostring(id)) or "done"}`)
+end
+
+function AuctionsModel:notify(id: any): ()
+	print(`[AuctionsModel] notify {id}: {service().notifyLot(tostring(id))}`)
 end
 
 function AuctionsModel:list(): ()

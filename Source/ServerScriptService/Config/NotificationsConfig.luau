@@ -1,0 +1,22 @@
+--!strict
+-- REFERENCE COPY. The live module is Studio-authored at
+-- ServerScriptService.Config.NotificationsConfig (configs aren't Rojo-synced
+-- in this template — see docs/CONFIG_GUIDE.md). Keep the two in step.
+-- Server-only.
+local ServerScriptService = game:GetService("ServerScriptService")
+local ConfigTypes = ServerScriptService:WaitForChild("Config"):WaitForChild("ConfigTypes")
+local NotificationsConfigTypes = require(ConfigTypes:WaitForChild("NotificationsConfigTypes"))
+
+type NotificationsConfig = NotificationsConfigTypes.NotificationsConfig
+
+-- Notification strings (#17), by experience (universe id). Each string is
+-- made in that experience's Creator Dashboard; its asset id goes here.
+-- Parameters: {itemName}.
+local config: NotificationsConfig = {
+	templates = {
+		-- [10775887853] = { won = "<asset id>", outbid = "<asset id>" }, -- production
+		-- [10769735482] = { won = "<asset id>", outbid = "<asset id>" }, -- EDGE
+	},
+}
+
+return config

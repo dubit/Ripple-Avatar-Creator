@@ -449,6 +449,9 @@ function AnalyticsService:cacheUserProperties(player: Player)
 	local launchData = LaunchData.read(player)
 	if LaunchData.shareCode(launchData) then
 		launchData = LaunchData.parse(launchData).c or "share"
+	elseif LaunchData.parse(launchData).a then
+		-- An auction notification's Join (NotificationsService): its campaign.
+		launchData = LaunchData.parse(launchData).c or "notification"
 	end
 	local launchValue = if launchData ~= "" then string.sub(launchData, 1, 36) else "organic"
 

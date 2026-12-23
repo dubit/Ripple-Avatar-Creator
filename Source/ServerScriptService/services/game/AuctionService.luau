@@ -132,6 +132,7 @@ local PointsService = require(ServerScriptService.services.game.PointsService)
 local AvatarService = require(ServerScriptService.services.game.AvatarService)
 local AuctionsModel = require(ServerScriptService.models.server.AuctionsModel)
 local BidsModel = require(ServerScriptService.models.userSession.BidsModel)
+local NotificationsService = require(ServerScriptService.services.game.NotificationsService)
 
 local AuctionConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("AuctionConfig"))
 local TestMode = require(game:GetService("ServerScriptService").services.framework.TestMode)
@@ -1326,6 +1327,7 @@ function AuctionService.bid(player: Player, lotId: string, amount: any): (boolea
 	for _, bid in wasTop do
 		if bid.userId ~= userId and not nowTop[bid.userId] then
 			track(bid.userId, "bid_outbid", { lot_id = lotId, amount = bid.amount, copies = lot.copies })
+			NotificationsService.notify(bid.userId, "outbid", lotId, lot.name)
 		end
 	end
 	if stats then
@@ -1422,6 +1424,7 @@ local function settle(lot: Lot)
 	local bidders = (result :: any).bidders or #everyone
 	for rank, winner in result.winners do
 		track(winner.userId, "auction_won", { lot_id = lot.id, asset_id = lot.assetId, amount = winner.amount, rank = rank, copies = lot.copies, bidders = bidders })
+		NotificationsService.notify(winner.userId, "won", lot.id, lot.name)
 	end
 	for _, bid in everyone do
 		if not paid[bid.userId] then
@@ -1543,6 +1546,36 @@ function AuctionService.ranking(lotId: string, page: number, userId: number): Ra
 end
 
 -- ===== Claims =====
+
+-- Staff (#17): notifications for a lot's players now, as they'd have had
+-- them: an ended lot's winners who haven't claimed ("won"); a live lot's
+-- bidders outside the winners ("outbid"). Each still once per lot
+-- (NotificationsService). Returns what it did, for the log.
+function AuctionService.notifyLot(lotId: string): string
+	local lot = readLot(lotId)
+	if not lot then
+		return "no such lot"
+	end
+	if lot.cancelled then
+		return "cancelled: nothing to send"
+	end
+	local count = 0
+	if lot.result then
+		for _, winner in lot.result.winners do
+			if AuctionService.claimState(lotId, winner.userId) ~= "claimed" then
+				NotificationsService.notify(winner.userId, "won", lot.id, lot.name)
+				count += 1
+			end
+		end
+		return `"won" to {count} unclaimed winners of {#lot.result.winners}`
+	end
+	local list = allBids(lotId)
+	for index = lot.copies + 1, #list do
+		NotificationsService.notify(list[index].userId, "outbid", lot.id, lot.name)
+		count += 1
+	end
+	return `"outbid" to {count} bidders outside the {lot.copies} winners`
+end
 
 function AuctionService.claimState(lotId: string, userId: number): string?
 	local ok, raw = pcall(function()
