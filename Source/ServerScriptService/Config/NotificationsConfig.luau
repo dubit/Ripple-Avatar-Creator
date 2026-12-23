@@ -14,7 +14,10 @@ type NotificationsConfig = NotificationsConfigTypes.NotificationsConfig
 -- Parameters: {itemName}.
 local config: NotificationsConfig = {
 	templates = {
-		-- [10775887853] = { won = "<asset id>", outbid = "<asset id>" }, -- production
+		[10775887853] = { -- production
+			won = "6f4cec1a-2d90-1a42-97da-923a591a5da8", -- "You won the {itemName} auction! Come and get it; it's yours!"
+			outbid = "995a8531-3a9a-014a-a0c5-f49154841cd4", -- "Someone outbid you on {itemName}. Jump back in to raise your bid!"
+		},
 		-- [10769735482] = { won = "<asset id>", outbid = "<asset id>" }, -- EDGE
 	},
 }
