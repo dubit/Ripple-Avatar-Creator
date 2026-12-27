@@ -41,8 +41,12 @@
 
 	RAW Points: each item Roblox confirms as bought earns
 	PointsConfig.sources.purchase.perRobux points per Robux of its price
-	when the prompt opened (Roblox's price, looked up by the server, never
-	the client's), once per item per player ("purchase:<key>").
+	(Roblox's price, looked up by the server, never the client's), once per
+	item per player ("purchase:<key>"). The price counted is the lowest of
+	the price when the prompt opened, the price looked up again once it's
+	bought, and (for the whole purchase) the Robux Roblox said it spent, so
+	changing an item's price mid-prompt can't inflate the points
+	(purchase_price_mismatch logs each time it's lowered).
 
 	Test mode (services/framework/TestMode): no prompt. Every item asked for that isn't
 	owned counts as bought for the session (like Studio's) and earns its
@@ -176,14 +180,36 @@ local function priceOf(items: { OwnershipModel.PendingItem }, bought: { string }
 	return total
 end
 
--- RAW Points for the items bought (see the header).
-local function creditPurchase(player: Player, items: { OwnershipModel.PendingItem }, bought: { string })
+-- RAW Points for the items bought (see the header). Each item counts at
+-- the lower of its price when the prompt opened and its price now (looked
+-- up again, uncached), and the whole purchase at no more than the Robux
+-- Roblox told the client it spent, when it said. (27 Dec 2026: players
+-- raised a cheap item's price to 10,000+ while it was in the prompt,
+-- dropped it to 5 before confirming, and were credited 10,000+ points.)
+local function creditPurchase(player: Player, items: { OwnershipModel.PendingItem }, bought: { string }, robuxSpent: number?)
 	local perRobux = PointsConfig.sources.purchase and PointsConfig.sources.purchase.perRobux or 0
+	local boughtItems = {}
 	for _, item in items do
-		if not table.find(bought, item.key) then
-			continue
+		if table.find(bought, item.key) then
+			table.insert(boughtItems, item)
 		end
-		local points = math.floor((item.price or 0) * perRobux)
+	end
+	local now = AvatarService.pricesOf(boughtItems)
+	local budget = if type(robuxSpent) == "number" and robuxSpent >= 0 then robuxSpent else math.huge
+	for _, item in boughtItems do
+		local price = math.min(item.price or 0, now[item.key] or 0, budget)
+		if price < (item.price or 0) then
+			warn(`[PurchaseController] {player.Name}'s {item.key}: prompt price {item.price}, now {now[item.key]}, spent {robuxSpent}; counting {price}`)
+			track(player, "purchase_price_mismatch", {
+				item_id = item.key,
+				robux_price = item.price,
+				price_now = now[item.key],
+				robux_spent = robuxSpent,
+				counted = price,
+			})
+		end
+		budget -= price
+		local points = math.floor(price * perRobux)
 		if points <= 0 then
 			continue -- free, or no price from Roblox
 		end
@@ -421,7 +447,7 @@ local function finished(player: Player, model: any, raw: any)
 				end
 			end
 		end
-		task.spawn(creditPurchase, player, pending.items, bought)
+		task.spawn(creditPurchase, player, pending.items, bought, if type(raw.robuxSpent) == "number" then raw.robuxSpent else nil)
 		track(player, "purchase_completed", {
 			item_ids = idList(bought),
 			item_count = #bought,
