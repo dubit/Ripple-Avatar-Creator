@@ -19,6 +19,9 @@
 	  · outbid: the bidder pushed out of the winners by a bid
 	    (AuctionService.bid), once per lot a day at most
 	  · won: each winner when the lot settles, once per lot
+	  · opened: players with points to spend when a lot opens
+	    (AuctionService's announceOpening, #19), once per lot; parameter
+	    {points}, their available RAW Points
 	  · neither for a player on this server (they see it on the drum)
 	Roblox delivers at most one a day per player per experience, only to
 	opted-in players aged 13+; we don't add a cap of our own beyond the
@@ -37,7 +40,8 @@
 	{ kind, lot_id, reason, status? }, notification_join { lot_id, kind }.
 
 	API:
-		notify(userId, kind, lotId, itemName)   fire and forget
+		notify(userId, kind, lotId, itemName, points?)   fire and forget
+		hasTemplate(kind) -> boolean   this experience has a string for it
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -57,10 +61,11 @@ local PACKAGE_WAIT = 10 -- seconds to wait for the Open Cloud package the first 
 local KEEP: { [string]: number } = {
 	outbid = 20 * 3600, -- about a day: one outbid per lot a day
 	won = 3888000, -- MemoryStore's longest (45 days): once
+	opened = 3888000, -- once per lot
 }
 local ARRIVE_OFFSET = 16 -- studs in front of the drum a notification's join lands
 
-export type Kind = "won" | "outbid"
+export type Kind = "won" | "outbid" | "opened"
 
 local NotificationsService = {}
 
@@ -124,11 +129,20 @@ local function claim(kind: Kind, lotId: string, userId: number): boolean
 	return ok and claimed
 end
 
-local function send(userId: number, kind: Kind, lotId: string, itemName: string)
-	local testing = STUDIO and workspace:GetAttribute("TestNotifications") == true
+local function templateOf(kind: Kind): string?
 	local templates = NotificationsConfig.templates[game.GameId]
 	local messageId = templates and (templates :: any)[kind]
-	if type(messageId) ~= "string" or messageId == "" then
+	return if type(messageId) == "string" and messageId ~= "" then messageId else nil
+end
+
+function NotificationsService.hasTemplate(kind: Kind): boolean
+	return templateOf(kind) ~= nil
+end
+
+local function send(userId: number, kind: Kind, lotId: string, itemName: string, points: number?)
+	local testing = STUDIO and workspace:GetAttribute("TestNotifications") == true
+	local messageId = templateOf(kind)
+	if not messageId then
 		warnOnce(`template:{kind}`, `no "{kind}" notification string for experience {game.GameId} (NotificationsConfig): not sending`)
 		track(userId, "notification_failed", { kind = kind, lot_id = lotId, reason = "no template" })
 		return
@@ -154,7 +168,10 @@ local function send(userId: number, kind: Kind, lotId: string, itemName: string)
 			payload = {
 				messageId = messageId,
 				type = "MOMENT",
-				parameters = { itemName = { stringValue = itemName } },
+				parameters = {
+					itemName = { stringValue = itemName },
+					points = if points then { stringValue = tostring(points) } else nil,
+				},
 				joinExperience = { launchData = `a:{lotId}|c:notify-{kind}` },
 				analyticsData = { category = `auction-{kind}` },
 			},
@@ -175,8 +192,8 @@ local function send(userId: number, kind: Kind, lotId: string, itemName: string)
 	})
 end
 
-function NotificationsService.notify(userId: number, kind: Kind, lotId: string, itemName: string)
-	task.spawn(send, userId, kind, lotId, itemName)
+function NotificationsService.notify(userId: number, kind: Kind, lotId: string, itemName: string, points: number?)
+	task.spawn(send, userId, kind, lotId, itemName, points)
 end
 
 -- A join from a notification: put them at the lot's drum.

@@ -9,6 +9,8 @@ export type Templates = {
 	won: string?,
 	-- "Someone outbid you on {itemName}. Jump back in to raise your bid!"
 	outbid: string?,
+	-- "Bidding just opened on {itemName}! You've got {points} RAW Points to bid."
+	opened: string?,
 }
 
 export type NotificationsConfig = {

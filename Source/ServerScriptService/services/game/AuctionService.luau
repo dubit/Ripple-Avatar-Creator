@@ -28,7 +28,8 @@
 	made: the server stamps the drum Waiting = true (the drum shows the
 	item and "bidding opens soon") and every server checks again each
 	REFRESH_INTERVAL. The first to see it on sale makes the lot, from then
-	to the drum's Finish. Outside Studio and test mode, a lot whose item
+	to the drum's Finish, and tells players with points that bidding has
+	opened (announceOpening, #19). Outside Studio and test mode, a lot whose item
 	isn't a limited, or has fewer copies left than the lot's, logs a
 	warning when it opens (winners couldn't all claim). In test mode
 	(Studio, EDGE) a drum opens at once, minted or not: claims there are
@@ -931,6 +932,68 @@ local function lotIdOf(drum: Instance, definition: Definition): string
 	return "d" .. hashOf(`{drum.Name}|{definition.assetId}|{definition.copies}|{definition.finish}`)
 end
 
+-- ===== Opening notices (#19) =====
+
+-- When a lot opens, players with points to spend get an "opened"
+-- notification (NotificationsService), once per lot: everyone with a
+-- points record (PointsService.eachHolder) holding at least
+-- ANNOUNCE_MIN_POINTS available, except anyone bidding on another live lot
+-- that ends within ANNOUNCE_BUSY_WINDOW (decided 26 Dec 2026: Roblox
+-- delivers one notification a day, so theirs stays free for outbid and
+-- won). Runs in the background on the one server that made the lot, a
+-- read at a time within the DataStore budget, pausing between batches.
+local ANNOUNCE_MIN_POINTS = 25
+local ANNOUNCE_BUSY_WINDOW = 86400
+local ANNOUNCE_BATCH = 20
+local ANNOUNCE_PAUSE = 2 -- seconds between batches
+local ANNOUNCE_MIN_BUDGET = 10 -- GetAsync requests left before waiting
+
+local function busyBidders(exceptLotId: string): { [number]: boolean }
+	local busy: { [number]: boolean } = {}
+	local now = os.time()
+	for id, other in lots do
+		if id ~= exceptLotId and isLive(other) and finishOf(other) - now <= ANNOUNCE_BUSY_WINDOW then
+			for _, bid in allBids(id) do
+				busy[bid.userId] = true
+			end
+		end
+	end
+	return busy
+end
+
+local function announceOpening(lot: Lot): string
+	if not NotificationsService.hasTemplate("opened") then
+		local why = `no "opened" notification string for experience {game.GameId}: not announcing`
+		warn(`[AuctionService] lot {lot.id}: {why}`)
+		return why
+	end
+	local busy = busyBidders(lot.id)
+	local queued, skippedBusy, tooFew = 0, 0, 0
+	PointsService.eachHolder(function(userId: number)
+		if busy[userId] then
+			skippedBusy += 1
+			return
+		end
+		while DataStoreService:GetRequestBudgetForRequestType(Enum.DataStoreRequestType.GetAsync) < ANNOUNCE_MIN_BUDGET do
+			task.wait(1)
+		end
+		local record = PointsService.read(userId)
+		local available = if record then PointsService.available(record) else 0
+		if available < ANNOUNCE_MIN_POINTS then
+			tooFew += 1
+			return
+		end
+		NotificationsService.notify(userId, "opened", lot.id, lot.name, available)
+		queued += 1
+		if queued % ANNOUNCE_BATCH == 0 then
+			task.wait(ANNOUNCE_PAUSE)
+		end
+	end)
+	local summary = `"opened" to {queued} players ({skippedBusy} skipped as busy bidders, {tooFew} with under {ANNOUNCE_MIN_POINTS} points)`
+	print(`[AuctionService] lot {lot.id} ({lot.name}): {summary}`)
+	return summary
+end
+
 -- Drums whose item isn't on sale yet (Waiting), checked again each
 -- REFRESH_INTERVAL.
 local waiting: { [Instance]: boolean } = {}
@@ -1039,6 +1102,7 @@ local function ensureDrum(drum: Instance, listed: { [string]: boolean })
 				live:SetAsync(lotId, lot.finishAt, expiryOf(lot))
 			end)
 			print(`[AuctionService] made {drum.Name}'s auction: lot {lotId}, {lot.name} x{lot.copies}, finishing {os.date("!%Y-%m-%d %H:%M", lot.finishAt)} UTC`)
+			task.spawn(announceOpening, lot)
 		end
 	end
 	retry("list lot", function()
@@ -1575,6 +1639,20 @@ function AuctionService.notifyLot(lotId: string): string
 		count += 1
 	end
 	return `"outbid" to {count} bidders outside the {lot.copies} winners`
+end
+
+-- Staff (#19): the opening notices for a live lot, again (each player
+-- still once per lot), e.g. if the automatic run failed. Returns what it
+-- did, for the log.
+function AuctionService.announceLot(lotId: string): string
+	local lot = lots[lotId] or readLot(lotId)
+	if not lot then
+		return "no such lot"
+	end
+	if not isLive(lot) then
+		return "not live: nothing to announce"
+	end
+	return announceOpening(lot)
 end
 
 function AuctionService.claimState(lotId: string, userId: number): string?

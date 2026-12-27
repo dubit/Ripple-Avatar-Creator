@@ -40,6 +40,8 @@
 		notify <lotId>      notifications now (#17): an ended lot's
 		                    unclaimed winners, or a live lot's outbid
 		                    bidders (NotificationsService; once per lot)
+		announce <lotId>    the "opened" notices for a live lot again (#19;
+		                    each player still once per lot)
 ]]
 
 local AbstractModel = require(script.Parent.Parent.AbstractModel)
@@ -114,6 +116,12 @@ end
 
 function AuctionsModel:notify(id: any): ()
 	print(`[AuctionsModel] notify {id}: {service().notifyLot(tostring(id))}`)
+end
+
+function AuctionsModel:announce(id: any): ()
+	task.spawn(function()
+		print(`[AuctionsModel] announce {id}: {service().announceLot(tostring(id))}`)
+	end)
 end
 
 function AuctionsModel:list(): ()
