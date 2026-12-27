@@ -41,6 +41,11 @@
 		history(userId, page?) -> ({ Entry }?, pages)
 		                                    no page: the newest; 1..pages older
 		hasApplied(userId, entryId) -> boolean?   (nil: couldn't read)
+		available(record) -> number         balance less its holds
+		eachHolder(fn(userId))              every player with a record
+		                                    (ListKeysAsync over "user_"),
+		                                    a page at a time; for rare
+		                                    sweeps (auction-open notices)
 		refresh(player)                     reload their PointsModel
 
 	`why` is one of "already" (with ok true: the entry was applied before),
@@ -439,6 +444,40 @@ function PointsService.hasApplied(userId: number, entryId: string): boolean?
 		return nil
 	end
 	return record.applied[entryId] == true
+end
+
+function PointsService.available(record: Record): number
+	return record.balance - heldOf(record)
+end
+
+-- Every player who has a points record, by user id (page keys skipped).
+-- Yields between pages; stops early if a page can't be read (and says so).
+function PointsService.eachHolder(fn: (userId: number) -> ())
+	local ok, pages = pcall(function()
+		return points():ListKeysAsync("user_", 100)
+	end)
+	if not ok then
+		warn(`[PointsService] couldn't list players: {pages}`)
+		return
+	end
+	while true do
+		for _, key in (pages :: DataStoreKeyPages):GetCurrentPage() do
+			local id = string.match(key.KeyName, "^user_(%d+)$")
+			if id then
+				fn(tonumber(id) :: number)
+			end
+		end
+		if (pages :: DataStoreKeyPages).IsFinished then
+			return
+		end
+		local advanced, err = pcall(function()
+			(pages :: DataStoreKeyPages):AdvanceToNextPageAsync()
+		end)
+		if not advanced then
+			warn(`[PointsService] couldn't list more players: {err}`)
+			return
+		end
+	end
 end
 
 function PointsService.refresh(player: Player)
