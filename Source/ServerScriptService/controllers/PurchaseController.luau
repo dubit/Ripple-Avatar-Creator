@@ -42,11 +42,11 @@
 	RAW Points: each item Roblox confirms as bought earns
 	PointsConfig.sources.purchase.perRobux points per Robux of its price
 	(Roblox's price, looked up by the server, never the client's), once per
-	item per player ("purchase:<key>"). The price counted is the lowest of
-	the price when the prompt opened, the price looked up again once it's
-	bought, and (for the whole purchase) the Robux Roblox said it spent, so
-	changing an item's price mid-prompt can't inflate the points
-	(purchase_price_mismatch logs each time it's lowered).
+	item per player ("purchase:<key>"), but never more than the purchase's
+	RobuxSpent (what Roblox told the client it charged) and never more than
+	PointsConfig.sources.purchase.maxPerItem per item. A purchase whose
+	RobuxSpent didn't come back earns nothing. purchase_price_mismatch logs
+	each time the points are lowered from the looked-up price.
 
 	Test mode (services/framework/TestMode): no prompt. Every item asked for that isn't
 	owned counts as bought for the session (like Studio's) and earns its
@@ -180,32 +180,42 @@ local function priceOf(items: { OwnershipModel.PendingItem }, bought: { string }
 	return total
 end
 
--- RAW Points for the items bought (see the header). Each item counts at
--- the lower of its price when the prompt opened and its price now (looked
--- up again, uncached), and the whole purchase at no more than the Robux
--- Roblox told the client it spent, when it said. (27 Dec 2026: players
--- raised a cheap item's price to 10,000+ while it was in the prompt,
--- dropped it to 5 before confirming, and were credited 10,000+ points.)
+-- RAW Points for the items bought (see the header). 27 Dec 2026: players
+-- bought classic T-shirts whose owners had dropped the price to 5 while
+-- Roblox's price lookup still said 10,000+ (it lags for classic
+-- clothing), and were credited the looked-up price. Robux spent is the
+-- only figure that shows what was really charged; it comes from the
+-- client, so a modified client could inflate it (never past the
+-- looked-up price) or leave it out (then nothing is paid), and maxPerItem
+-- limits what any one item can pay.
 local function creditPurchase(player: Player, items: { OwnershipModel.PendingItem }, bought: { string }, robuxSpent: number?)
-	local perRobux = PointsConfig.sources.purchase and PointsConfig.sources.purchase.perRobux or 0
-	local boughtItems = {}
-	for _, item in items do
-		if table.find(bought, item.key) then
-			table.insert(boughtItems, item)
-		end
+	local source = PointsConfig.sources.purchase
+	local perRobux = source and source.perRobux or 0
+	local maxPerItem = source and source.maxPerItem
+	if type(maxPerItem) ~= "number" then
+		warn("[PurchaseController] PointsConfig.sources.purchase.maxPerItem isn't set: purchase points aren't capped per item")
+		maxPerItem = math.huge
 	end
-	local now = AvatarService.pricesOf(boughtItems)
-	local budget = if type(robuxSpent) == "number" and robuxSpent >= 0 then robuxSpent else math.huge
-	for _, item in boughtItems do
-		local price = math.min(item.price or 0, now[item.key] or 0, budget)
-		if price < (item.price or 0) then
-			warn(`[PurchaseController] {player.Name}'s {item.key}: prompt price {item.price}, now {now[item.key]}, spent {robuxSpent}; counting {price}`)
+	if type(robuxSpent) ~= "number" or robuxSpent < 0 then
+		warn(`[PurchaseController] {player.Name}'s purchase came back without RobuxSpent: no RAW Points paid`)
+		track(player, "purchase_price_mismatch", { item_id = idList(bought), robux_price = priceOf(items, bought), counted = 0, reason = "no robux_spent" })
+		return
+	end
+	local budget = robuxSpent
+	for _, item in items do
+		if not table.find(bought, item.key) then
+			continue
+		end
+		local listed = item.price or 0
+		local price = math.min(listed, budget, maxPerItem)
+		if price < listed then
+			warn(`[PurchaseController] {player.Name}'s {item.key}: listed {listed}, spent {robuxSpent}, cap {maxPerItem}; counting {price}`)
 			track(player, "purchase_price_mismatch", {
 				item_id = item.key,
-				robux_price = item.price,
-				price_now = now[item.key],
+				robux_price = listed,
 				robux_spent = robuxSpent,
 				counted = price,
+				reason = if price == maxPerItem and maxPerItem < math.min(listed, budget) then "cap" else "spent",
 			})
 		end
 		budget -= price
@@ -237,7 +247,7 @@ local function fakeBuy(player: Player, model: any, id: number, items: { Ownershi
 		basket:take(refs)
 	end
 	model:finishPurchase(id, "done", TEST_REASON, keys)
-	creditPurchase(player, items, keys)
+	creditPurchase(player, items, keys, priceOf(items, keys)) -- (test mode: nothing is charged; pays the looked-up price)
 	track(player, "purchase_completed", {
 		item_ids = idList(keys),
 		item_count = #keys,

@@ -11,6 +11,7 @@ export type Source = {
     label: string, -- shown on the monoliths ("Joined the group")
     amount: number?, -- points each time (once-only sources pay it once ever)
     perRobux: number?, -- points per Robux (purchases)
+    maxPerItem: number?, -- most points one bought item can earn (purchases)
     once: boolean?, -- at most once per player, ever
 }
 

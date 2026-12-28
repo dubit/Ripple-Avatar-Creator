@@ -89,6 +89,7 @@ Every custom event the game sends, with its params (all snake_case). Besides the
 | Favourites | `favourite`, `unfavourite` | `item_id`, `item_kind` | FavouritesController |
 | Purchase | `purchase_prompted` | `item_ids`, `item_count`, `store_code` | PurchaseController |
 | | `purchase_completed` | `item_ids`, `item_count`, `robux_spent` (client-reported), `robux_price` (Roblox's prices as checked by the server), `store_code` | PurchaseController |
+| | `purchase_price_mismatch` | `item_id`, `robux_price` (looked up), `robux_spent`, `counted` (Robux the points were paid on), `reason` (`spent`: Robux spent was lower; `cap`: maxPerItem; `no robux_spent`: nothing paid). From the 27 Dec 2026 classic-clothing price exploit fix | PurchaseController |
 | | `purchase_cancelled` | `item_count`, `reason` | PurchaseController |
 | Outfits | `outfit_save` | `outfit_id`, `item_count`, `replaced` (overwrite) | OutfitsController |
 | | `outfit_delete` | `outfit_id`, `item_count` | OutfitsController |

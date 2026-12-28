@@ -14,7 +14,7 @@ type PointsConfig = PointsConfigTypes.PointsConfig
 local config: PointsConfig = {
 	name = "RAW Points",
 	sources = {
-		purchase = { label = "Purchases", perRobux = 1 },
+		purchase = { label = "Purchases", perRobux = 1, maxPerItem = 1000 }, -- maxPerItem: after the 27 Dec 2026 price exploit
 		group = { label = "Joined the group", amount = 25, once = true },
 		notifications = { label = "Notifications on", amount = 25, once = true },
 		referral = { label = "Invites", amount = 10 },
