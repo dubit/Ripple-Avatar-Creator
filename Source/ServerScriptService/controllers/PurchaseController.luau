@@ -532,5 +532,6 @@ end
 -- Exposed for testing from a Server execute_luau.
 PurchaseController._isAuctioned = isAuctioned
 PurchaseController._buy = buy
+PurchaseController._creditPurchase = creditPurchase
 
 return PurchaseController
