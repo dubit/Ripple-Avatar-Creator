@@ -36,8 +36,17 @@
 	has TestNotifications = true, which also sends to players on this
 	server, so a developer can test on themselves.
 
-	Analytics: notification_sent { kind, lot_id }, notification_failed
-	{ kind, lot_id, reason, status? }, notification_join { lot_id, kind }.
+	A send Roblox fails on its side (HTTP 5xx, UNEXPECTED_ERROR, or the
+	call erroring) is tried once more after a short pause; if that fails
+	too, the claim is released so a later run (/auctionsmodel notify or
+	announce) can send it (#23: about 9-35% of an opening sweep failed
+	this way and stayed claimed for 45 days). Not opted in
+	(FAILED_PRECONDITION) and Roblox's daily limit (RESOURCE_EXHAUSTED)
+	keep their claim: retrying those can't help.
+
+	Analytics: notification_sent { kind, lot_id, retried? },
+	notification_failed { kind, lot_id, reason, status?, retried?,
+	released? }, notification_join { lot_id, kind }.
 
 	API:
 		notify(userId, kind, lotId, itemName, points?)   fire and forget
@@ -64,6 +73,7 @@ local KEEP: { [string]: number } = {
 	opened = 3888000, -- once per lot
 }
 local ARRIVE_OFFSET = 16 -- studs in front of the drum a notification's join lands
+local RETRY_DELAY = 5 -- seconds before the one retry of a Roblox-side failure (plus up to as much again, jittered)
 
 export type Kind = "won" | "outbid" | "opened"
 
@@ -129,6 +139,26 @@ local function claim(kind: Kind, lotId: string, userId: number): boolean
 	return ok and claimed
 end
 
+-- Gives a claim back, so the notification can be sent by a later run.
+local function release(kind: Kind, lotId: string, userId: number): boolean
+	local ok = pcall(function()
+		sent:RemoveAsync(`{kind}:{lotId}:{userId}`)
+	end)
+	return ok
+end
+
+-- Roblox failed on its side (worth one more try, and worth releasing the
+-- claim if that fails too), as opposed to an answer about the player.
+local function transient(ok: boolean, status: number?, code: string?): boolean
+	if not ok then
+		return true -- the call itself errored
+	end
+	if code == "FAILED_PRECONDITION" or code == "RESOURCE_EXHAUSTED" then
+		return false
+	end
+	return code == "UNEXPECTED_ERROR" or code == "INTERNAL" or code == "UNAVAILABLE" or (status ~= nil and status >= 500)
+end
+
 local function templateOf(kind: Kind): string?
 	local templates = NotificationsConfig.templates[game.GameId]
 	local messageId = templates and (templates :: any)[kind]
@@ -163,32 +193,46 @@ local function send(userId: number, kind: Kind, lotId: string, itemName: string,
 		track(userId, "notification_failed", { kind = kind, lot_id = lotId, reason = "no package" })
 		return
 	end
-	local ok, result = pcall(function()
-		return notifications.createUserNotification(userId, {
-			payload = {
-				messageId = messageId,
-				type = "MOMENT",
-				parameters = {
-					itemName = { stringValue = itemName },
-					points = if points then { stringValue = tostring(points) } else nil,
+	local function attempt(): (boolean, number?, string?, any)
+		local ok, result = pcall(function()
+			return notifications.createUserNotification(userId, {
+				payload = {
+					messageId = messageId,
+					type = "MOMENT",
+					parameters = {
+						itemName = { stringValue = itemName },
+						points = if points then { stringValue = tostring(points) } else nil,
+					},
+					joinExperience = { launchData = `a:{lotId}|c:notify-{kind}` },
+					analyticsData = { category = `auction-{kind}` },
 				},
-				joinExperience = { launchData = `a:{lotId}|c:notify-{kind}` },
-				analyticsData = { category = `auction-{kind}` },
-			},
-		})
-	end)
-	if ok and type(result) == "table" and result.statusCode == 200 then
-		track(userId, "notification_sent", { kind = kind, lot_id = lotId })
+			})
+		end)
+		local status = if ok and type(result) == "table" then result.statusCode else nil
+		local code = if ok and type(result) == "table" and type(result.error) == "table" then result.error.code else nil
+		return ok, status, code, result
+	end
+
+	local ok, status, code, result = attempt()
+	local retried = false
+	if not (ok and status == 200) and transient(ok, status, code) then
+		task.wait(RETRY_DELAY + math.random() * RETRY_DELAY)
+		retried = true
+		ok, status, code, result = attempt()
+	end
+	if ok and status == 200 then
+		track(userId, "notification_sent", { kind = kind, lot_id = lotId, retried = if retried then true else nil })
 		return
 	end
-	local status = if ok and type(result) == "table" then result.statusCode else nil
-	local code = if ok and type(result) == "table" and type(result.error) == "table" then result.error.code else nil
-	warn(`[NotificationsService] "{kind}" to {userId} for lot {lotId} failed: {if ok then `{status} {code}` else result}`)
+	local released = transient(ok, status, code) and release(kind, lotId, userId)
+	warn(`[NotificationsService] "{kind}" to {userId} for lot {lotId} failed{if retried then " twice" else ""}: {if ok then `{status} {code}` else result}{if released then " (claim released: a later run can send it)" else ""}`)
 	track(userId, "notification_failed", {
 		kind = kind,
 		lot_id = lotId,
 		reason = if ok then tostring(code or "http") else "error",
 		status = status,
+		retried = if retried then true else nil,
+		released = if released then true else nil,
 	})
 end
 
@@ -220,5 +264,8 @@ function NotificationsService.init()
 		end
 	end)
 end
+
+-- Exposed for testing from a Server execute_luau.
+NotificationsService._test = { transient = transient, claim = claim, release = release }
 
 return NotificationsService

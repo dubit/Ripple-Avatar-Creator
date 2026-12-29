@@ -944,8 +944,8 @@ end
 -- read at a time within the DataStore budget, pausing between batches.
 local ANNOUNCE_MIN_POINTS = 25
 local ANNOUNCE_BUSY_WINDOW = 86400
-local ANNOUNCE_BATCH = 20
-local ANNOUNCE_PAUSE = 2 -- seconds between batches
+local ANNOUNCE_BATCH = 5
+local ANNOUNCE_PAUSE = 3 -- seconds between batches (about 100 a minute: at 20 every 2 s, Roblox failed 9-35% with HTTP 500, #23)
 local ANNOUNCE_MIN_BUDGET = 10 -- GetAsync requests left before waiting
 
 local function busyBidders(exceptLotId: string): { [number]: boolean }
