@@ -257,7 +257,8 @@ local function fakeBuy(player: Player, model: any, id: number, items: { Ownershi
 end
 
 -- Whether an asset is an auction's item: on an auction drum in the
--- Workspace (live, ended or waiting to open), or any lot on the list; and
+-- Workspace (live, ended or waiting to open), any lot on the list, or any
+-- item ever auctioned (AuctionService.wasAuctioned); and
 -- its lot's id when there is one (a waiting drum has none yet).
 local function auctionedAs(assetId: number): (boolean, string?)
 	for _, monolith in CollectionService:GetTagged("Monolith") do
@@ -272,6 +273,12 @@ local function auctionedAs(assetId: number): (boolean, string?)
 		if lot.assetId == assetId then
 			return true, id
 		end
+	end
+	-- Any item ever auctioned, even after its lot left the list (its drum
+	-- reused): 30 Dec 2026, a reused drum's item was bought free here.
+	local AuctionService = require(ServerScriptService.services.game.AuctionService)
+	if AuctionService.wasAuctioned(assetId) then
+		return true, nil
 	end
 	return false, nil
 end

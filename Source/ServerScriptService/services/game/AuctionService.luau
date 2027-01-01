@@ -106,6 +106,7 @@
 		    own bid) | "low" (minimum given) | "points" (not enough
 		    available) | "unavailable"
 		lot(lotId) -> Lot?           a known lot (settled ones carry result)
+		wasAuctioned(assetId) -> boolean   ever an auction's item (Buy refuses it)
 		claimState(lotId, userId) -> ("prompted" | "claimed")?
 		setClaim(lotId, userId, state)
 		ranking(lotId, page, userId) -> Ranking?   one page (PAGE_SIZE) of
@@ -296,11 +297,75 @@ end
 
 -- ===== Reading =====
 
+-- Every item that has ever been an auction's lot (assetId -> true), so
+-- Buy can refuse it for good (PurchaseController): a lot whose drum is
+-- reused drops off the list, and its item was otherwise a free item in the
+-- catalogue again (30 Dec 2026: 74 free Peacock Sword Feathers taken
+-- minutes after its drum was reused). Filled from every lot record read,
+-- and at start from all "lot_" records ever written (scanPastLots).
+local everAuctioned: { [number]: boolean } = {}
+
+local function noteAuctioned(lot: any)
+	if type(lot) == "table" and type(lot.assetId) == "number" then
+		everAuctioned[lot.assetId] = true
+	end
+end
+
 local function readLot(lotId: string): Lot?
 	local ok, raw = retry("read lot " .. lotId, function()
 		return store:GetAsync("lot_" .. lotId)
 	end)
+	if ok then
+		noteAuctioned(raw)
+	end
 	return if ok and type(raw) == "table" then raw else nil
+end
+
+-- Every lot record ever written ("lot_<id>", kept even after a lot leaves
+-- the list): notes each one's item as auctioned. Pages are retried, so a
+-- blip can't leave an old item buyable.
+local SCAN_TRIES = 5
+local function scanPastLots()
+	local pages: any = nil
+	local ok = retry("list past lots", function()
+		pages = store:ListKeysAsync("lot_", 100)
+	end)
+	if not ok or not pages then
+		warn("[AuctionService] couldn't list past lots: Buy only refuses items of lots on the list and on drums until the next start")
+		return
+	end
+	local seen = 0
+	while true do
+		for _, key in pages:GetCurrentPage() do
+			local lotId = string.match(key.KeyName, "^lot_(.+)$")
+			if lotId and not lots[lotId] then
+				readLot(lotId) -- notes its item
+			end
+			seen += 1
+		end
+		if pages.IsFinished then
+			break
+		end
+		local advanced = false
+		for attempt = 1, SCAN_TRIES do
+			advanced = pcall(function()
+				pages:AdvanceToNextPageAsync()
+			end)
+			if advanced then
+				break
+			end
+			task.wait(2 * attempt)
+		end
+		if not advanced then
+			warn(`[AuctionService] stopped listing past lots after {seen}: the rest stay buyable until the next start`)
+			return
+		end
+	end
+	local count = 0
+	for _ in everAuctioned do
+		count += 1
+	end
+	print(`[AuctionService] {count} items have been auctioned (from {seen} lot records): Buy refuses them`)
 end
 
 -- The top `count` bids, best first (paged).
@@ -1247,6 +1312,11 @@ cull = function(lotIds: { string })
 	print(`[AuctionService] off the list, ended over a day ago with their drums gone: {table.concat(lotIds, ", ")}`)
 end
 
+-- Whether this item has ever been an auction's lot (see everAuctioned).
+function AuctionService.wasAuctioned(assetId: number): boolean
+	return everAuctioned[assetId] == true
+end
+
 function AuctionService.lot(lotId: string): Lot?
 	return lots[lotId]
 end
@@ -1708,6 +1778,7 @@ function AuctionService.init()
 			warn(`[AuctionService] couldn't subscribe to {TOPIC}: {err}`)
 		end
 	end)
+	task.spawn(scanPastLots)
 	task.spawn(function()
 		ensureDrums()
 		reloadAll()
@@ -1730,5 +1801,8 @@ function AuctionService.init()
 	end)
 	Players.PlayerAdded:Connect(AuctionService.refreshPlayer)
 end
+
+-- Exposed for testing from a Server execute_luau.
+AuctionService._scanPastLots = scanPastLots
 
 return AuctionService
